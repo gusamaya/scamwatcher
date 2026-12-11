@@ -22,6 +22,7 @@ import database
 import reply_advice
 import report_contacts
 import uploads
+import website_check
 
 # Write log lines immediately. Without this, output from background threads can
 # sit in a buffer and never appear in the hosting provider's logs.
@@ -411,6 +412,21 @@ def ensure_schema():
     for column_name, column_type in required_columns.items():
         if not column_exists(conn, "submissions", column_name):
             conn.execute(f"ALTER TABLE submissions ADD COLUMN {column_name} {column_type}")
+
+    # Free website checks requested from the public site (see website_check.py).
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS website_checks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            token TEXT UNIQUE NOT NULL,
+            host TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            result TEXT,
+            error TEXT,
+            created_at TEXT NOT NULL,
+            finished_at TEXT
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_website_checks_host ON website_checks (host, created_at)")
 
     conn.commit()
     conn.close()
@@ -1349,9 +1365,10 @@ if not _RUNNING_UNDER_GUNICORN and (
 # Login and CSRF protection
 # ------------------------------------------------------------------
 
-PUBLIC_ENDPOINTS = {"login", "static", "intake", "health"}
+PUBLIC_ENDPOINTS = {"login", "static", "intake", "health",
+                    "website_check_form", "website_check_start", "website_check_report"}
 # Posted from the public website, which cannot hold a dashboard session token.
-CSRF_EXEMPT_ENDPOINTS = {"intake"}
+CSRF_EXEMPT_ENDPOINTS = {"intake", "website_check_start"}
 
 
 def get_csrf_token():
@@ -1722,6 +1739,150 @@ def upload_too_large(_error):
     if request.endpoint == "intake" or request.path == "/intake":
         return _back_to_site("file")
     return "That upload is too large.", 413
+
+
+# ------------------------------------------------------------------
+# Free website security check (public; Tier 1 passive checks only)
+# ------------------------------------------------------------------
+
+WEBSITE_CHECK_RATE_LIMIT = int(os.getenv("WEBSITE_CHECK_RATE_LIMIT", "5"))  # per address, per hour
+# A site checked within this many minutes reuses that report instead of
+# contacting the site again, so the checker can't be used to hammer a site.
+WEBSITE_CHECK_REUSE_MINUTES = int(os.getenv("WEBSITE_CHECK_REUSE_MINUTES", "60"))
+WEBSITE_CHECK_RETENTION_DAYS = int(os.getenv("WEBSITE_CHECK_RETENTION_DAYS", "30"))
+FULL_SCAN_CONTACT = os.getenv("FULL_SCAN_CONTACT", "info@scamwatcher.com.au").strip()
+_website_check_hits = {}
+_website_check_lock = threading.Lock()
+# At most this many checks contact websites at once; the rest wait their turn.
+_website_check_slots = threading.BoundedSemaphore(int(os.getenv("WEBSITE_CHECK_CONCURRENCY", "3")))
+
+
+def _website_check_allowed(client):
+    now_ts = time.time()
+    with _website_check_lock:
+        hits = [t for t in _website_check_hits.get(client, []) if now_ts - t < 3600]
+        if len(hits) >= WEBSITE_CHECK_RATE_LIMIT:
+            _website_check_hits[client] = hits
+            return False
+        hits.append(now_ts)
+        _website_check_hits[client] = hits
+        return True
+
+
+def _run_website_check(token, host):
+    with _website_check_slots:
+        try:
+            report = website_check.run_check(host)
+            status, result, error = "done", json.dumps(report), None
+        except website_check.CheckError as exc:
+            status, result, error = "error", None, str(exc)
+        except Exception as exc:  # never leave a visitor waiting forever
+            print(f"[WebsiteCheck] {host} failed: {exc!r}", flush=True)
+            status, result, error = "error", None, "Something went wrong while checking that website. Please try again later."
+    conn = get_connection()
+    try:
+        conn.execute(
+            "UPDATE website_checks SET status = ?, result = ?, error = ?, finished_at = ? WHERE token = ?",
+            (status, result, error, now(), token),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    print(f"[WebsiteCheck] {host}: {status}", flush=True)
+
+
+def _purge_old_website_checks(conn):
+    if WEBSITE_CHECK_RETENTION_DAYS > 0:
+        conn.execute(
+            "DELETE FROM website_checks WHERE created_at < datetime('now', ?)",
+            (f"-{WEBSITE_CHECK_RETENTION_DAYS} days",),
+        )
+
+
+def _website_check_reference(check_id):
+    return f"{REFERENCE_PREFIX}-W{int(check_id):05d}"
+
+
+@app.route("/website-check", methods=["GET"])
+def website_check_form():
+    return render_template("website_check.html", state="form", error=request.args.get("error"),
+                           host=request.args.get("site", ""))
+
+
+@app.route("/website-check", methods=["POST"])
+def website_check_start():
+    # Honeypot: real people never see or fill the "company" field.
+    if request.form.get("company"):
+        return redirect(url_for("website_check_form"), code=303)
+
+    raw = (request.form.get("site") or "")[:300]
+    host = website_check.normalise_host(raw)
+    if not host:
+        return render_template("website_check.html", state="form", host=raw,
+                               error="That doesn't look like a website address. Try something like yourbusiness.com.au."), 400
+
+    conn = get_connection()
+    try:
+        recent = conn.execute(
+            """SELECT token FROM website_checks
+               WHERE host = ? AND status != 'error' AND created_at >= datetime('now', ?)
+               ORDER BY id DESC LIMIT 1""",
+            (host, f"-{WEBSITE_CHECK_REUSE_MINUTES} minutes"),
+        ).fetchone()
+        if recent:
+            return redirect(url_for("website_check_report", token=recent["token"]), code=303)
+
+        if not _website_check_allowed(_client_address()):
+            return render_template("website_check.html", state="form", host=raw,
+                                   error="You've run several checks in the last hour. Please try again a little later."), 429
+
+        token = secrets.token_urlsafe(16)
+        conn.execute(
+            "INSERT INTO website_checks (token, host, status, created_at) VALUES (?, ?, 'pending', ?)",
+            (token, host, now()),
+        )
+        _purge_old_website_checks(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+    threading.Thread(target=_run_website_check, args=(token, host), daemon=True,
+                     name=f"website-check-{host}").start()
+    return redirect(url_for("website_check_report", token=token), code=303)
+
+
+@app.route("/website-check/<token>")
+def website_check_report(token):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{10,64}", token or ""):
+        abort(404)
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT * FROM website_checks WHERE token = ?", (token,)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        abort(404)
+    report = json.loads(row["result"]) if row["result"] else None
+    if report:
+        report["issued"] = row["finished_at"] or row["created_at"]
+        top_fixes = [f for f in report["findings"] if f["rating"] in ("high", "medium", "low") and f.get("fix")][:3]
+    else:
+        top_fixes = []
+    response = app.make_response(render_template(
+        "website_check.html",
+        state=row["status"],
+        host=row["host"],
+        error=row["error"],
+        report=report,
+        top_fixes=top_fixes,
+        reference=_website_check_reference(row["id"]),
+        full_scan_contact=FULL_SCAN_CONTACT,
+        independence_note=INDEPENDENCE_NOTE,
+    ))
+    # Reports are private links: keep them out of search engines and caches.
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.route("/health")

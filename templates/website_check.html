@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+{% if state == 'pending' %}<meta http-equiv="refresh" content="3">{% endif %}
+<title>{% if report %}Website security report: {{ host }}{% else %}Free website security check{% endif %} · {{ brand_name }}</title>
+<link rel="icon" href="{{ url_for('static', filename='logo.png') }}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Source+Sans+3:wght@400;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--ocean:#0F1E45;--ocean-2:#16285A;--gold:#F0CB66;--teal:#1D4E89;--ink:#22404D;--ink-strong:#0F1E45;--muted:#4A6370;--line:#D8E3E4;--line-strong:#B8CCD0;--ground:#F4F7F6;
+--red:#9B1C1C;--red-bg:#FCE8E8;--amber:#7A4A00;--amber-bg:#FDF1DC;--green:#155C39;--green-bg:#E5F3EC;--grey:#3B4656;--grey-bg:#EEF0F3;--blue:#173F94;--blue-bg:#EAF0FB}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);font:17px/1.55 'Source Sans 3','Segoe UI',system-ui,sans-serif}
+h1,h2,h3,p{margin:0}
+a{color:var(--teal)}a:hover{color:var(--ocean)}
+:focus-visible{outline:3px solid #F2B84B;outline-offset:2px}
+.mono{font-family:'IBM Plex Mono',ui-monospace,monospace}
+.top{background:var(--ocean);color:#DCE3F2}
+.top .in{max-width:900px;margin:0 auto;padding:14px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;color:#fff;text-decoration:none;font:700 20px 'Bricolage Grotesque',sans-serif}
+.brand img{width:30px;height:36px;object-fit:contain}
+.wrap{max-width:900px;margin:0 auto;padding:24px 12px 56px}
+.paper{background:#fff;border:1px solid var(--line);border-radius:6px;box-shadow:0 1px 2px rgba(15,30,69,.06)}
+.sec{padding:26px 28px;border-bottom:1px solid var(--line)}
+.sec:last-child{border-bottom:0}
+.label{font-size:13px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin-bottom:14px}
+.strip{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 28px;background:var(--ocean-2);color:#C7D0DD;font-size:12px;letter-spacing:.06em;border-radius:6px 6px 0 0}
+h1{font:600 30px/1.2 'Bricolage Grotesque',sans-serif;color:var(--ink-strong)}
+h2{font:600 21px/1.3 'Bricolage Grotesque',sans-serif;color:var(--ink-strong)}
+.t{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:6px;overflow:hidden;font-size:15px}
+.t th,.t td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid #E6ECED}
+.t tr:last-child th,.t tr:last-child td{border-bottom:0}
+.t thead th{background:#F3F6F6;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--grey)}
+.t th[scope=row]{background:#F8FAFA;font-weight:600;color:var(--muted);width:34%}
+.scroll{overflow-x:auto}
+.chip{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.04em;padding:3px 8px;border-radius:4px;white-space:nowrap}
+.r-high{background:var(--red-bg);color:var(--red)}.r-medium{background:var(--amber-bg);color:var(--amber)}.r-low{background:var(--blue-bg);color:var(--blue)}
+.r-pass{background:var(--green-bg);color:var(--green)}.r-info,.r-not_assessed{background:var(--grey-bg);color:var(--grey)}
+.summary{display:flex;gap:16px;flex-wrap:wrap}
+.overall{flex:1 1 240px;border-radius:8px;padding:18px;border:1px solid}
+.overall.red{background:var(--red-bg);border-color:#E7B4B4;color:#6E1414}.overall.amber{background:var(--amber-bg);border-color:#E8C27A;color:#5C3800}.overall.green{background:var(--green-bg);border-color:#A9D5BD;color:#0F4429}
+.overall .big{font:700 26px/1.2 'Bricolage Grotesque',sans-serif;margin:4px 0 6px}
+.counts{flex:2 1 320px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.count{border:1px solid var(--line);border-radius:8px;padding:12px 6px;text-align:center;font-size:13px;color:var(--grey)}
+.count b{display:block;font-size:26px;line-height:1.2}
+.card{border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-top:14px}
+.card-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;background:#F8FAFA;border-bottom:1px solid var(--line)}
+.card-head h3{font-size:17px;color:var(--ink-strong)}
+.card-body{padding:14px 16px;display:grid;gap:8px;font-size:16px}
+.code{background:var(--ocean);color:#DCE3F2;border-radius:6px;padding:16px;font-size:13px;line-height:1.7;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
+.cta{background:var(--ocean);color:#DCE3F2;border-radius:0 0 6px 6px}
+.cta h2{color:#fff}
+.btn{display:inline-block;font:700 16px 'Source Sans 3',sans-serif;text-decoration:none;border-radius:8px;padding:13px 22px;min-height:48px;border:0;cursor:pointer}
+.btn-gold{background:var(--gold);color:var(--ocean)}.btn-gold:hover{background:#F6DE9C;color:var(--ocean)}
+.btn-dark{background:var(--ocean);color:#fff}.btn-dark:hover{background:var(--teal);color:#fff}
+.fine{font-size:13px;color:var(--muted)}
+form .field{display:grid;gap:6px;margin:18px 0}
+label{font-weight:700;color:var(--ink-strong)}
+input[type=text]{font:inherit;min-height:52px;padding:12px 14px;border:1px solid var(--line-strong);border-radius:8px;width:100%;color:var(--ocean)}
+.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+.err{background:var(--red-bg);color:#6E1414;border:1px solid #E7B4B4;border-radius:8px;padding:12px 14px;margin-top:14px}
+.ticks{display:grid;gap:6px;padding:0;margin:16px 0 0;list-style:none}
+.spinner{width:36px;height:36px;border-radius:50%;border:4px solid var(--line);border-top-color:var(--teal);animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spinner{animation:none}}
+@media (max-width:560px){.sec{padding:22px 18px}.strip{padding:9px 18px}.counts{grid-template-columns:repeat(3,minmax(0,1fr))}h1{font-size:25px}}
+@media print{body{background:#fff}.top,.cta,.noprint{display:none}.paper{border:0;box-shadow:none}.wrap{padding:0}}
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+  <a class="brand" href="{{ url_for('website_check_form') }}"><img src="{{ url_for('static', filename='logo.png') }}" alt="">{{ brand_name }}</a>
+  <span style="font-size:14px">Free website security check</span>
+</div></header>
+
+<main class="wrap" id="main">
+{% set labels = {'high':'HIGH','medium':'MEDIUM','low':'LOW','pass':'PASS','info':'INFO','not_assessed':'NOT ASSESSED'} %}
+{% set basis_labels = {'observed':'Observed','not_assessed':'Full scan'} %}
+
+{% if state == 'form' %}
+<div class="paper"><div class="sec">
+  <h1>Is your business website putting you at risk?</h1>
+  <p style="margin-top:10px;color:var(--muted)">Enter your website address and get a free security report in plain English, with the top things to fix. It takes about 15 seconds.</p>
+  {% if error %}<p class="err" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="{{ url_for('website_check_start') }}">
+    <div class="hp" aria-hidden="true"><label for="company">Leave this empty</label><input id="company" name="company" type="text" tabindex="-1" autocomplete="off"></div>
+    <div class="field">
+      <label for="site">Website address</label>
+      <input id="site" name="site" type="text" inputmode="url" autocomplete="url" placeholder="yourbusiness.com.au" value="{{ host }}" required>
+    </div>
+    <button class="btn btn-dark" type="submit">Check my website</button>
+  </form>
+  <ul class="ticks fine">
+    <li>We only look at what any visitor can already see. We don't log in, fill in forms or try to break in.</li>
+    <li>Your report has a private link. Anyone you share the link with can read it.</li>
+  </ul>
+</div></div>
+
+{% elif state == 'pending' %}
+<div class="paper"><div class="sec" style="display:flex;gap:18px;align-items:center" role="status" aria-live="polite">
+  <div class="spinner" aria-hidden="true"></div>
+  <div><h1 style="font-size:24px">Checking {{ host }}…</h1>
+  <p style="color:var(--muted)">This usually takes 10 to 20 seconds. This page updates by itself.</p></div>
+</div></div>
+
+{% elif state == 'error' %}
+<div class="paper"><div class="sec">
+  <h1 style="font-size:24px">We couldn't check {{ host }}</h1>
+  <p class="err" role="alert">{{ error }}</p>
+  <p style="margin-top:16px"><a class="btn btn-dark" href="{{ url_for('website_check_form', site=host) }}">Try again</a></p>
+</div></div>
+
+{% else %}
+{% set r = report %}
+<article class="paper">
+  <div class="strip"><span>CONFIDENTIAL · FOR THE WEBSITE OWNER</span><span class="mono">{{ reference }}</span></div>
+
+  <div class="sec">
+    <p class="label">Website security report · Tier 1 passive check</p>
+    <h1>{{ r.host }}</h1>
+    <div class="scroll" style="margin-top:18px"><table class="t"><tbody>
+      <tr><th scope="row">Report reference</th><td class="mono">{{ reference }}</td></tr>
+      <tr><th scope="row">Checked</th><td>{{ r.issued }} UTC</td></tr>
+      <tr><th scope="row">Address checked</th><td class="mono" style="word-break:break-all">{{ r.final_url }}</td></tr>
+      <tr><th scope="row">Platform identified</th><td>{{ r.platform or 'Not identified' }}</td></tr>
+      <tr><th scope="row">Assessment type</th><td>Passive: public information only, no ownership check</td></tr>
+    </tbody></table></div>
+  </div>
+
+  <div class="sec">
+    <p class="label">1 · Summary</p>
+    <div class="summary">
+      <div class="overall {{ r.overall }}">
+        <div style="font-size:13px;font-weight:700;letter-spacing:.08em">OVERALL RATING</div>
+        <div class="big">{% if r.overall == 'red' %}Action needed · Red{% elif r.overall == 'amber' %}Moderate · Amber{% else %}Good · Green{% endif %}</div>
+        <p style="font-size:15px">{% if r.overall == 'red' %}At least one serious issue should be fixed soon.{% elif r.overall == 'amber' %}No serious issues, but some things need attention.{% else %}No significant issues found in this check.{% endif %}</p>
+      </div>
+      <div class="counts">
+        <div class="count"><b style="color:var(--red)">{{ r.counts.high }}</b>High</div>
+        <div class="count"><b style="color:var(--amber)">{{ r.counts.medium }}</b>Medium</div>
+        <div class="count"><b style="color:var(--blue)">{{ r.counts.low }}</b>Low</div>
+        <div class="count"><b style="color:var(--green)">{{ r.counts.pass }}</b>Pass</div>
+        <div class="count"><b style="color:var(--grey)">{{ r.counts.not_assessed + r.counts.info }}</b>Other</div>
+      </div>
+    </div>
+    {% if top_fixes %}
+    <h2 style="margin-top:22px;font-size:18px">Your top {{ top_fixes|length }} fix{{ 'es' if top_fixes|length > 1 }}</h2>
+    <ol style="margin:10px 0 0;padding-left:22px;display:grid;gap:6px">
+      {% for f in top_fixes %}<li><strong>{{ f.title }}.</strong> {{ f.fix }}</li>{% endfor %}
+    </ol>
+    {% endif %}
+  </div>
+
+  <div class="sec">
+    <p class="label">2 · Everything we checked</p>
+    <div class="scroll"><table class="t" style="min-width:560px">
+      <thead><tr><th scope="col" style="width:58%">Check</th><th scope="col" style="width:22%">Rating</th><th scope="col" style="width:20%">Basis</th></tr></thead>
+      <tbody>
+      {% for f in r.findings %}
+        <tr><td>{{ f.title }}</td><td><span class="chip r-{{ f.rating }}">{{ labels[f.rating] }}</span></td><td>{{ basis_labels.get(f.basis, f.basis) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </div>
+
+  {% set issues = r.findings|selectattr('rating', 'in', ['high','medium','low'])|list %}
+  {% if issues %}
+  <div class="sec">
+    <p class="label">3 · What to fix, and why</p>
+    {% for f in issues %}
+    <div class="card">
+      <div class="card-head"><h3>{{ f.title }}</h3><span class="chip r-{{ f.rating }}">{{ labels[f.rating] }}</span></div>
+      <div class="card-body">
+        <p><strong>What we found.</strong> {{ f.what }}</p>
+        {% if f.why %}<p><strong>Why it matters.</strong> {{ f.why }}</p>{% endif %}
+        {% if f.fix %}<p><strong>What to do.</strong> {{ f.fix }}</p>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="sec">
+    <p class="label">{{ '4' if issues else '3' }} · For your web developer or IT provider</p>
+    <div class="code mono">target: {{ r.host }}
+final_url: {{ r.final_url }}
+platform: {{ r.platform or 'unknown' }}
+{% for f in r.findings %}{{ f.rating }}: {{ f.id }} · {{ f.what }}
+{% endfor %}</div>
+    <p class="noprint" style="margin-top:14px"><button class="btn btn-dark" type="button" onclick="window.print()">Save or print this report</button></p>
+  </div>
+
+  <div class="sec">
+    <p class="fine">This report is general information from automated checks of publicly visible information at the time shown. It is not a penetration test and doesn't guarantee your website is secure. {{ independence_note }}</p>
+  </div>
+
+  <div class="sec cta">
+    <h2>Want the full picture?</h2>
+    <p style="margin:8px 0 16px">A full scan also checks for data breaches, exposed services and known weaknesses. It needs a short authorisation form and proof that you run {{ r.domain }}.</p>
+    <a class="btn btn-gold" href="mailto:{{ full_scan_contact }}?subject={{ ('Full scan request: ' ~ r.domain ~ ' (' ~ reference ~ ')')|urlencode }}">Request a full scan</a>
+  </div>
+</article>
+<p class="noprint" style="text-align:center;margin-top:18px"><a href="{{ url_for('website_check_form') }}">Check another website</a></p>
+{% endif %}
+</main>
+</body>
+</html>
