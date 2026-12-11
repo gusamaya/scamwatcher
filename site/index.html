@@ -899,6 +899,30 @@ table{border-collapse:collapse;width:100%}
 </section>
 
 <!-- ======================================================
+     FREE WEBSITE CHECK: posts to the dashboard app, which shows the report
+     ====================================================== -->
+<section class="section" id="website-check" aria-labelledby="webcheck-title" style="padding-top:0">
+  <div class="wrap">
+    <div class="card" style="display:grid;gap:var(--s4)">
+      <div class="section-head" style="margin-bottom:0">
+        <p class="eyebrow">For businesses, clubs and charities</p>
+        <h2 id="webcheck-title">Free website security check</h2>
+        <p class="lead">Enter your website address and get a plain-English report in about 15 seconds: whether scammers can send emails pretending to be you, whether your site's connection is secure, and the top things to fix.</p>
+      </div>
+      <form class="check-form" style="padding:0" action="https://scamwatcher.onrender.com/website-check" method="post">
+        <div class="hp" aria-hidden="true"><label for="company">Leave this empty</label><input id="company" name="company" type="text" tabindex="-1" autocomplete="off"></div>
+        <div class="field" style="margin-top:0">
+          <label for="site">Your website address</label>
+          <input id="site" name="site" type="text" inputmode="url" autocomplete="url" placeholder="yourbusiness.com.au" required>
+        </div>
+        <button class="btn btn-dark" type="submit">Check my website</button>
+        <p class="form-note form-foot">We only look at what any visitor can already see. We don't log in, fill in forms or try to break in.</p>
+      </form>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================
      WHO WE HELP: tiers by audience
      ====================================================== -->
 <section class="section" id="who" aria-labelledby="who-title" style="padding-top:0">

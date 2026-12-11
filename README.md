@@ -20,6 +20,13 @@ A Warning in any check sets a minimum risk level. If all four pass, the email ca
 
 **Keeping it current:** add new brands and their official domains to `BRANDS`, and new scam campaigns to `SCAM_PATTERNS`, in `review_checks.py`. Add confirmed scam domains to `BLOCKED_DOMAINS` in `trust_lists.py`.
 
+## Free website security check
+Anyone can enter a website address at `/website-check` (or in the form on the public site) and get a plain-English report with a red, amber or green rating. The code is in `website_check.py`.
+
+It is a **passive** check, so it needs no proof of ownership: one request for the home page (https and http), the certificate, response headers, the page's own markup, and the domain's SPF and DMARC records (looked up over DNS-over-HTTPS). It never logs in, submits forms, probes paths or scans ports. Every connection, including each redirect, refuses private and internal addresses, so the checker can't be pointed at internal systems.
+
+Reports live at an unguessable link (`/website-check/<token>`), are hidden from search engines, and are deleted after `WEBSITE_CHECK_RETENTION_DAYS`. Visitor IP addresses are not stored. Run the tests with `python -m unittest discover -s tests`.
+
 ## Intended use
 This is a **validation MVP**, not a production-grade detection engine. It is designed to help you test:
 - whether people will forward suspicious emails
@@ -48,6 +55,11 @@ Then open `http://127.0.0.1:5000` and sign in. In production run `gunicorn app:a
 | `MAX_SEND_ATTEMPTS` | No | How many times a failed reply is retried automatically (default `3`). |
 | `SESSION_COOKIE_SECURE` | No | `true` by default (login cookie only sent over HTTPS). Set `false` only for local testing over plain HTTP if sign-in will not stick. |
 | `DB_PATH` | No | SQLite database location (default `/var/data/scamwatcher.db`). |
+| `WEBSITE_CHECK_RATE_LIMIT` | No | Free website checks allowed per visitor address per hour (default `5`). |
+| `WEBSITE_CHECK_REUSE_MINUTES` | No | A site checked this recently reuses that report instead of being contacted again (default `60`). |
+| `WEBSITE_CHECK_RETENTION_DAYS` | No | Website check reports are deleted after this many days (default `30`, `0` = never). |
+| `WEBSITE_CHECK_CONCURRENCY` | No | How many website checks may run at once (default `3`). |
+| `FULL_SCAN_CONTACT` | No | Address the "Request a full scan" button emails (default `info@scamwatcher.com.au`). |
 
 ## Suggested next steps
 1. connect `check@scamwatcher.com.au` to an email forwarding service
