@@ -51,7 +51,7 @@
             {% set rating = (s.risk_rating or '')|lower %}
             {% set rk = 'high' if 'high' in rating else ('attn' if ('attention' in rating or 'medium' in rating) else 'low') %}
             {% set score = s.risk_score if s.risk_score is not none else 0 %}
-            <tr data-search="{{ ((s.subject or '') ~ ' ' ~ (s.from_header or '') ~ ' ' ~ (s.scam_type or '') ~ ' ' ~ (s.submitter_email or ''))|lower }}">
+            <tr{% if status == 'held' %} class="is-held" title="Sent directly to ScamWatcher, not forwarded by a person. The sender is likely the scammer, so no reply is sent."{% endif %} data-search="{{ ((s.subject or '') ~ ' ' ~ (s.from_header or '') ~ ' ' ~ (s.scam_type or '') ~ ' ' ~ (s.submitter_email or ''))|lower }}">
                 <td class="col-received">
                     <span data-utc="{{ s.received_at or '' }}" data-format="split">{{ s.received_at or '—' }}</span>
                 </td>
@@ -91,7 +91,7 @@
                         <span class="status-sub">{{ s.send_attempts or 0 }} attempt{% if (s.send_attempts or 0) != 1 %}s{% endif %}</span>
                     {% elif status == 'held' %}
                         <span class="status status-held">Not replied</span>
-                        <span class="status-sub">Sent directly</span>
+                        <span class="status-sub status-sub-held">Sent directly · no reply</span>
                     {% else %}
                         <span class="status status-pending">{% if auto_send_enabled %}Queued{% else %}Needs approval{% endif %}</span>
                     {% endif %}

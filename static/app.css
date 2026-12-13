@@ -410,7 +410,20 @@ a { color: var(--navy-700); }
 .status-sent { color: var(--low); }
 .status-failed { color: var(--high); }
 .status-sending { color: var(--attn); }
-.status-held { color: var(--ink-3); }
+.status-held {
+    padding: 2px 9px;
+    border: 1px solid var(--attn-line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--attn);
+}
+
+/* Emails sent straight to the check address (likely from the scammer):
+   tinted row with an amber edge so they stand apart from forwarded ones. */
+.queue tbody tr.is-held td { background: var(--attn-bg); }
+.queue tbody tr.is-held td:first-child { box-shadow: inset 4px 0 0 var(--attn); }
+.queue tbody tr.is-held:hover td { background: #fde9c8; }
+.status-sub.status-sub-held { color: var(--attn); font-weight: 600; max-width: 200px; }
 
 .status-sub {
     display: block;
@@ -809,6 +822,8 @@ a { color: var(--navy-700); }
     .queue td.col-risk { width: auto; max-width: 260px; margin-bottom: 10px; }
     .queue td.col-reply { width: auto; }
     .queue td.col-go { display: none; }
+    .queue tbody tr.is-held { background: var(--attn-bg); box-shadow: inset 4px 0 0 var(--attn); }
+    .queue tbody tr.is-held td { background: transparent; box-shadow: none; }
     .time-sub { display: inline; margin-left: 6px; }
 
     .verdict-result { grid-template-columns: minmax(0, 1fr); }
