@@ -64,10 +64,17 @@ def is_internal_service_email(sender_email: str, subject: str, body: str, is_for
     Matches on the exact sender domain (not a substring, so "google.com.evil.ru"
     or "notgoogle.com" do not match) and on a no-reply style local part.
     """
+    sender_email = (sender_email or "").strip().lower()
+
+    # Website enquiries are emailed from this mailbox to info@. If info@ lands
+    # in the same inbox, they must never be treated as a scam submission.
+    own_address = (os.getenv("EMAIL_ADDRESS") or "").strip().lower()
+    if own_address and sender_email == own_address and (subject or "").strip().startswith("Website enquiry:"):
+        return True
+
     if is_forwarded:
         return False
 
-    sender_email = (sender_email or "").strip().lower()
     if "@" not in sender_email:
         return False
 

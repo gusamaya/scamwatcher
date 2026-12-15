@@ -809,7 +809,7 @@ def build_plain_text_email(submission):
     return "\n".join(lines)
 
 
-def send_email(to, subject, body, html_body=None, bcc=None):
+def send_email(to, subject, body, html_body=None, bcc=None, reply_to=None):
     username, password = get_mail_config()
 
     if not username or not password:
@@ -819,6 +819,8 @@ def send_email(to, subject, body, html_body=None, bcc=None):
     msg["From"] = username
     msg["To"] = to
     msg["Subject"] = subject
+    if reply_to:
+        msg["Reply-To"] = reply_to
 
     recipients = [to]
 
@@ -1225,9 +1227,9 @@ if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not os.environ.get("FLASK_DE
 # Login and CSRF protection
 # ------------------------------------------------------------------
 
-PUBLIC_ENDPOINTS = {"login", "static", "intake", "health"}
+PUBLIC_ENDPOINTS = {"login", "static", "intake", "enquiry", "health"}
 # Posted from the public website, which cannot hold a dashboard session token.
-CSRF_EXEMPT_ENDPOINTS = {"intake"}
+CSRF_EXEMPT_ENDPOINTS = {"intake", "enquiry"}
 
 
 def get_csrf_token():
@@ -1556,6 +1558,90 @@ def intake():
         if saved:
             auto_review.review_in_background(saved["id"])
     return _back_to_site("ok")
+
+
+# ------------------------------------------------------------------
+# Organisation enquiries (the website's "Send an enquiry" form)
+# ------------------------------------------------------------------
+
+ENQUIRY_TO = os.getenv("ENQUIRY_TO", "info@scamwatcher.com.au").strip()
+ENQUIRY_TYPES = [
+    "Local Government / Council",
+    "Business / Corporate",
+    "Not-for-profit",
+    "Community group or club",
+    "Pilot program",
+    "Partnership",
+    "General enquiry",
+]
+
+
+def _back_to_enquiry(state):
+    return redirect(f"{_website_base()}/?enquiry={state}#enquire", code=303)
+
+
+@app.route("/enquiry", methods=["POST"])
+def enquiry():
+    if request.form.get("website"):  # honeypot
+        return _back_to_enquiry("ok")
+    if not _intake_allowed("enquiry:" + _client_address()):
+        return _back_to_enquiry("busy")
+
+    def field(name, limit):
+        return re.sub(r"[\r\n]+", " ", (request.form.get(name) or "")).strip()[:limit]
+
+    enquiry_type = field("enquiry_type", 60)
+    if enquiry_type not in ENQUIRY_TYPES:
+        enquiry_type = "General enquiry"
+    name = field("name", 120)
+    organisation = field("organisation", 160)
+    email_address = field("email", 254)
+    phone = field("phone", 40)
+    message = (request.form.get("message") or "").strip()[:4000]
+
+    if not name or not message or not EMAIL_PATTERN.match(email_address):
+        return _back_to_enquiry("invalid")
+
+    lines = [
+        f"New enquiry from the ScamWatcher website ({enquiry_type})",
+        "",
+        f"Name: {name}",
+        f"Organisation: {organisation or '-'}",
+        f"Email: {email_address}",
+        f"Phone: {phone or '-'}",
+        "",
+        message,
+        "",
+        "Reply to this email to answer them directly.",
+    ]
+    rows = "".join(
+        f'<tr><td style="padding:6px 16px 6px 0; color:#6B7280; white-space:nowrap; vertical-align:top;">{html_escape(k)}</td>'
+        f'<td style="padding:6px 0; color:#1F2937;">{html_escape(v)}</td></tr>'
+        for k, v in [("Enquiry type", enquiry_type), ("Name", name), ("Organisation", organisation or "-"),
+                     ("Email", email_address), ("Phone", phone or "-")]
+    )
+    html_body = f"""<div style="font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif; font-size:15px; color:#1F2937; max-width:640px;">
+<div style="background:#0F1E45; color:#fff; padding:16px 20px; border-radius:6px 6px 0 0; font-weight:700;">New website enquiry: {html_escape(enquiry_type)}</div>
+<div style="border:1px solid #E5E7EB; border-top:0; padding:20px; border-radius:0 0 6px 6px;">
+<table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse; font-size:15px;">{rows}</table>
+<div style="margin-top:16px; padding-top:16px; border-top:1px solid #E5E7EB; white-space:pre-wrap; line-height:1.55;">{html_escape(message)}</div>
+<div style="margin-top:16px; font-size:13px; color:#6B7280;">Reply to this email to answer {html_escape(name)} directly.</div>
+</div></div>"""
+
+    try:
+        send_email(
+            to=ENQUIRY_TO,
+            subject=f"Website enquiry: {enquiry_type} – {organisation or name}",
+            body="\n".join(lines),
+            html_body=html_body,
+            reply_to=email_address,
+        )
+    except Exception as exc:
+        print(f"[Enquiry] Could not send: {exc}", flush=True)
+        return _back_to_enquiry("error")
+
+    print(f"[Enquiry] Website enquiry sent to {ENQUIRY_TO} ({enquiry_type}).", flush=True)
+    return _back_to_enquiry("ok")
 
 
 @app.errorhandler(413)
