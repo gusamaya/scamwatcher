@@ -35,9 +35,11 @@
             <div class="nav-group">
                 <p class="nav-heading">Replies</p>
                 {{ nav('pending', 'Needs approval' if not auto_send_enabled else 'Waiting to send', alert=True) }}
+                {{ nav('manual', 'Needs manual review', alert=True) }}
                 {{ nav('failed', 'Failed to send', alert=True) }}
                 {{ nav('sent', 'Sent') }}
                 {{ nav('direct', 'Sent directly (no reply)') }}
+                {{ nav('web_form', 'Website form') }}
                 {{ nav('all', 'All submissions') }}
             </div>
             <div class="nav-group">

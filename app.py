@@ -8,13 +8,19 @@ import sqlite3
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime
+from urllib.parse import urlparse
 from email.message import EmailMessage
 
-from flask import Flask, render_template, request, redirect, url_for, abort, flash, session
+from flask import Flask, render_template, request, redirect, url_for, abort, flash, session, send_file
 from dotenv import load_dotenv
 
 load_dotenv()
+
+import auto_review  # noqa: E402  (reads settings loaded above)
+import database  # noqa: E402
+import uploads  # noqa: E402
 
 # Write log lines immediately. Without this, output from background threads can
 # sit in a buffer and never appear in the hosting provider's logs.
@@ -32,6 +38,20 @@ AUDIT_BCC_EMAIL = "scamwatcher.audit@gmail.com"
 AUTO_SEND_ENABLED = os.getenv("AUTO_SEND_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
 AUTO_SEND_INTERVAL_SECONDS = int(os.getenv("AUTO_SEND_INTERVAL_SECONDS", "15"))
 MAX_SEND_ATTEMPTS = int(os.getenv("MAX_SEND_ATTEMPTS", "3"))
+
+# Public website: after the "Get it checked" form is sent, people are taken
+# back to the copy of the site they came from (see _website_base).
+WEBSITE_URL = os.getenv("WEBSITE_URL", "https://scamwatcher.com.au").strip().rstrip("/")
+WEBSITE_ORIGINS = {
+    WEBSITE_URL.lower(),
+    "https://scamwatcher.com.au",
+    "https://www.scamwatcher.com.au",
+    "https://scamwatcher-site.onrender.com",
+}
+
+# Screenshots sent through the website form.
+MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "10"))
+MAX_SCREENSHOTS = int(os.getenv("MAX_SCREENSHOTS", "5"))
 # A submission left in "sending" this long (e.g. the server restarted mid-send)
 # is treated as failed so it can be retried or reviewed.
 STUCK_SENDING_MINUTES = int(os.getenv("STUCK_SENDING_MINUTES", "10"))
@@ -58,6 +78,8 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.getenv("SESSION_COOKIE_SECURE", "true").strip().lower() in {"1", "true", "yes", "on"},
 )
+# Hard cap on any request body: up to MAX_SCREENSHOTS images, each up to MAX_UPLOAD_MB.
+app.config["MAX_CONTENT_LENGTH"] = (MAX_SCREENSHOTS * MAX_UPLOAD_MB + 1) * 1024 * 1024
 
 _auto_send_thread_started = False
 _inbox_worker_thread_started = False
@@ -333,6 +355,14 @@ def ensure_schema():
         "review_checks": "TEXT",
         "scam_type": "TEXT",
         "scam_category": "TEXT",
+        "country": "TEXT",
+        "channel": "TEXT",
+        "screenshot_files": "TEXT",
+        "created_at": "TEXT",
+        "screenshot_text": "TEXT",
+        "auto_review": "TEXT",
+        "auto_review_error": "TEXT",
+        "brand": "TEXT",
     }
 
     for column_name, column_type in required_columns.items():
@@ -362,6 +392,17 @@ def prepare_submission_record(data):
 
     if data["attachment_names"]:
         data["has_attachments"] = 1
+
+    try:
+        shots = json.loads(data.get("screenshot_files") or "[]")
+        data["screenshot_files"] = [str(n) for n in shots if n] if isinstance(shots, list) else []
+    except Exception:
+        data["screenshot_files"] = []
+    try:
+        review = json.loads(data.get("auto_review") or "{}")
+        data["auto_review"] = review if isinstance(review, dict) else {}
+    except Exception:
+        data["auto_review"] = {}
 
     return data
 
@@ -541,7 +582,8 @@ def build_html_email(submission):
         guidance_strong = "We recommend not taking action until this request has been independently verified."
         guidance = "Verify any request using contact details sourced independently from the email, and do not rely on any attachment without verification."
 
-    original_from = html_escape(submission.get("from_header") or "Unknown sender")
+    is_web_form = (submission.get("submission_type") or "") == "web_form"
+    original_from = html_escape(submission.get("from_header") or ("ScamWatcher website form" if is_web_form else "Unknown sender"))
     original_subject = html_escape(submission.get("subject") or "(No subject)")
     original_received = html_escape(submission.get("received_at") or "Unknown")
     original_excerpt = html_escape(sanitize_preview(submission.get("body") or ""))
@@ -753,6 +795,9 @@ def can_auto_send_submission(submission):
     if status == "sent":
         return False, "Already sent."
 
+    if status == "manual":
+        return False, "Write the reply first: this submission needs a person to review the screenshot."
+
     return True, ""
 
 
@@ -807,7 +852,7 @@ def try_claim_submission_for_sending(submission_id):
             return False
 
         status = (row["response_status"] or "draft").strip().lower()
-        if status in {"sent", "sending"}:
+        if status in {"sent", "sending", "manual"}:
             conn.rollback()
             return False
 
@@ -972,9 +1017,26 @@ def start_inbox_worker_thread():
     print("[InboxWorker] Embedded worker thread started.")
 
 
+_catch_up_started = False
+
+
+def start_auto_review_catch_up():
+    """Review screenshots that arrived before automatic review was switched on."""
+    global _catch_up_started
+    if _catch_up_started:
+        return
+    _catch_up_started = True
+    if not auto_review.is_enabled():
+        print("[AutoReview] ANTHROPIC_API_KEY is not set, so website screenshots wait for a manual review.", flush=True)
+        return
+    print(f"[AutoReview] On, using {auto_review.CLAUDE_MODEL}.", flush=True)
+    threading.Thread(target=auto_review.review_pending, daemon=True).start()
+
+
 def start_background_threads():
     start_auto_send_thread()
     start_inbox_worker_thread()
+    start_auto_review_catch_up()
 
 
 def get_filter_counts():
@@ -988,6 +1050,8 @@ def get_filter_counts():
             SUM(CASE WHEN LOWER(COALESCE(response_status, '')) = 'sent' THEN 1 ELSE 0 END) AS sent,
             SUM(CASE WHEN submission_type = 'direct' OR LOWER(COALESCE(response_status, '')) = 'held' THEN 1 ELSE 0 END) AS direct,
             SUM(CASE WHEN LOWER(COALESCE(response_status, '')) = 'failed' THEN 1 ELSE 0 END) AS failed,
+            SUM(CASE WHEN LOWER(COALESCE(response_status, '')) = 'manual' THEN 1 ELSE 0 END) AS manual,
+            SUM(CASE WHEN submission_type = 'web_form' THEN 1 ELSE 0 END) AS web_form,
             SUM(CASE WHEN LOWER(risk_rating) = 'high risk' THEN 1 ELSE 0 END) AS high,
             SUM(CASE WHEN LOWER(risk_rating) = 'needs attention' THEN 1 ELSE 0 END) AS attention,
             SUM(CASE WHEN LOWER(risk_rating) = 'low risk' THEN 1 ELSE 0 END) AS low
@@ -1003,6 +1067,8 @@ def get_filter_counts():
         "sent": row["sent"] or 0,
         "direct": row["direct"] or 0,
         "failed": row["failed"] or 0,
+        "manual": row["manual"] or 0,
+        "web_form": row["web_form"] or 0,
         "high": row["high"] or 0,
         "attention": row["attention"] or 0,
         "low": row["low"] or 0,
@@ -1033,6 +1099,10 @@ def get_submissions(filter_value):
         query += " AND LOWER(COALESCE(response_status, 'draft')) IN ('draft', 'sending')"
     elif filter_value == "direct":
         query += " AND (submission_type = 'direct' OR LOWER(COALESCE(response_status, '')) = 'held')"
+    elif filter_value == "manual":
+        query += " AND LOWER(COALESCE(response_status, ''))='manual'"
+    elif filter_value == "web_form":
+        query += " AND submission_type = 'web_form'"
 
     query += " ORDER BY datetime(received_at) DESC, id DESC"
 
@@ -1062,7 +1132,9 @@ if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not os.environ.get("FLASK_DE
 # Login and CSRF protection
 # ------------------------------------------------------------------
 
-PUBLIC_ENDPOINTS = {"login", "static"}
+PUBLIC_ENDPOINTS = {"login", "static", "intake", "health"}
+# Posted from the public website, which cannot hold a dashboard session token.
+CSRF_EXEMPT_ENDPOINTS = {"intake"}
 
 
 def get_csrf_token():
@@ -1075,6 +1147,7 @@ def get_csrf_token():
 
 app.jinja_env.globals["csrf_token"] = get_csrf_token
 app.jinja_env.globals["auto_send_enabled"] = AUTO_SEND_ENABLED
+app.jinja_env.globals["auto_review_enabled"] = auto_review.is_enabled()
 
 
 @app.template_filter("clean_sender")
@@ -1097,7 +1170,7 @@ def require_login_and_csrf():
     # logged-out visits and health checks, before any redirect can skip it.
     warm_background_threads()
 
-    if request.method == "POST":
+    if request.method == "POST" and request.endpoint not in CSRF_EXEMPT_ENDPOINTS:
         sent_token = request.form.get("csrf_token", "")
         expected = session.get("csrf_token", "")
         if not expected or not hmac.compare_digest(sent_token, expected):
@@ -1201,6 +1274,16 @@ def submission_detail(submission_id):
             flash(message, "success" if success else "error")
             return redirect(url_for("submission_detail", submission_id=submission_id))
 
+        if action == "auto_review":
+            success, message = auto_review.review_submission(submission_id, force=True)
+            flash(message, "success" if success else "error")
+            return redirect(url_for("submission_detail", submission_id=submission_id))
+
+        if action == "save_reply":
+            success, message = save_manual_reply(submission_id, request.form)
+            flash(message, "success" if success else "error")
+            return redirect(url_for("submission_detail", submission_id=submission_id))
+
         if action == "mark_correct":
             set_review_status(submission_id, "correct")
             flash("Saved: verdict is correct.", "success")
@@ -1230,6 +1313,209 @@ def submission_detail(submission_id):
         counts=get_filter_counts(),
         active_filter="",
     )
+
+
+# ------------------------------------------------------------------
+# Public web-form intake (the website's "Get it checked" form posts here)
+# ------------------------------------------------------------------
+
+INTAKE_CHANNELS = [
+    "Text message (SMS)",
+    "Email",
+    "Facebook or Messenger",
+    "WhatsApp",
+    "Phone call",
+    "Other",
+]
+INTAKE_RATE_LIMIT = int(os.getenv("INTAKE_RATE_LIMIT", "5"))  # per address, per hour
+_intake_hits = {}
+_intake_lock = threading.Lock()
+EMAIL_PATTERN = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+
+
+def _client_address():
+    return request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[0].strip()
+
+
+def _intake_allowed(client):
+    """Simple in-memory limit so one address can't flood the review queue."""
+    now_ts = time.time()
+    with _intake_lock:
+        hits = [t for t in _intake_hits.get(client, []) if now_ts - t < 3600]
+        if len(hits) >= INTAKE_RATE_LIMIT:
+            _intake_hits[client] = hits
+            return False
+        hits.append(now_ts)
+        _intake_hits[client] = hits
+        return True
+
+
+def _website_base():
+    """Send people back to the copy of the website they came from (the
+    onrender address or scamwatcher.com.au), never to anywhere else."""
+    referer = request.headers.get("Referer") or ""
+    try:
+        parsed = urlparse(referer)
+        origin = f"{parsed.scheme}://{parsed.netloc}".lower()
+    except Exception:
+        origin = ""
+    if origin in WEBSITE_ORIGINS:
+        return origin
+    return WEBSITE_URL
+
+
+def _back_to_site(state):
+    # The website reads ?submitted=... and shows a matching message.
+    return redirect(f"{_website_base()}/?submitted={state}#check", code=303)
+
+
+@app.route("/intake", methods=["POST"])
+def intake():
+    # Honeypot: real people never see or fill the "website" field.
+    if request.form.get("website"):
+        return _back_to_site("ok")
+
+    if not _intake_allowed(_client_address()):
+        return _back_to_site("busy")
+
+    email_address = (request.form.get("email") or "").strip()
+    if len(email_address) > 254 or not EMAIL_PATTERN.match(email_address):
+        return _back_to_site("email")
+
+    country = re.sub(r"\s+", " ", (request.form.get("country") or "")).strip()[:80] or "Australia"
+    channel = (request.form.get("channel") or "").strip()
+    if not channel:
+        channel = "Not stated"
+    elif channel not in INTAKE_CHANNELS:
+        channel = "Other"
+    notes = (request.form.get("notes") or "").strip()[:4000]
+
+    chosen = [f for f in request.files.getlist("screenshot") if f and f.filename]
+    if len(chosen) > MAX_SCREENSHOTS:
+        return _back_to_site("toomany")
+
+    stored_files = []
+    for upload in chosen:
+        data = upload.read(MAX_UPLOAD_MB * 1024 * 1024 + 1)
+        saved_name = uploads.save_image(data)
+        if not saved_name:
+            # Don't keep half a submission: remove any already saved.
+            uploads.delete_files(stored_files)
+            return _back_to_site("file")
+        stored_files.append(saved_name)
+    stored = bool(stored_files)
+
+    if not stored and not notes:
+        return _back_to_site("empty")
+
+    subject = " · ".join(["Website form"] + ([channel] if channel != "Not stated" else []))
+    message_id = f"web-{uuid.uuid4()}"
+    database.insert_submission(
+        message_id=message_id,
+        received_at=now(),
+        from_header="",
+        subject=subject,
+        body=notes,
+        risk_score=0,
+        risk_rating="Manual review",
+        summary="Submitted through the website form.",
+        human_summary="Submitted through the website form. A reviewer needs to look at the screenshot and write the reply.",
+        findings=[],
+        recommended_action="",
+        proposed_response="",
+        should_reply=True,
+        submitter_email=email_address,
+        submitter_from_header=email_address,
+        has_attachments=1 if stored else 0,
+        attachment_names=(
+            ["Screenshot"] if len(stored_files) == 1
+            else [f"Screenshot {i}" for i in range(1, len(stored_files) + 1)]
+        ),
+        submission_type="web_form",
+        forward_method="form",
+        review_checks=[],
+        country=country,
+        channel=channel,
+        screenshot_files=stored_files,
+        needs_manual_review=True,
+    )
+    print(f"[Intake] Website submission received ({channel}, {len(stored_files)} screenshot(s)).", flush=True)
+
+    if stored:
+        saved = database.get_submission_by_message_id(message_id)
+        if saved:
+            auto_review.review_in_background(saved["id"])
+    return _back_to_site("ok")
+
+
+@app.errorhandler(413)
+def upload_too_large(_error):
+    if request.endpoint == "intake" or request.path == "/intake":
+        return _back_to_site("file")
+    return "That upload is too large.", 413
+
+
+@app.route("/health")
+def health():
+    return {"ok": True}
+
+
+@app.route("/submission/<int:submission_id>/screenshot/<name>")
+def submission_screenshot(submission_id, name):
+    submission = get_submission(submission_id)
+    if not submission or name not in submission.get("screenshot_files", []):
+        abort(404)
+    path = uploads.file_path(name)
+    if not path or not os.path.exists(path):
+        abort(404)
+    response = send_file(path, mimetype=uploads.mime_type(name), max_age=0)
+    response.headers["Content-Security-Policy"] = "default-src 'none'; img-src 'self'"
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+RATING_SCORES = {"High Risk": 85, "Needs Attention": 50, "Low Risk": 15}
+
+
+def save_manual_reply(submission_id, form):
+    rating = form.get("risk_rating") or ""
+    if rating not in RATING_SCORES:
+        return False, "Choose an assessment."
+    action = (form.get("recommended_action") or "").strip()[:1500]
+    if not action:
+        return False, "Add what the person should do."
+    scam_type = (form.get("scam_type") or "").strip()[:120]
+    findings = [
+        line.strip(" -•\t")[:300]
+        for line in (form.get("findings") or "").splitlines()
+        if line.strip(" -•\t")
+    ][:8]
+
+    conn = get_connection()
+    conn.execute(
+        """
+        UPDATE submissions
+        SET risk_rating = ?,
+            risk_score = ?,
+            scam_type = ?,
+            recommended_action = ?,
+            human_summary = ?,
+            proposed_response = ?,
+            findings = ?,
+            findings_count = ?,
+            response_status = CASE
+                WHEN LOWER(COALESCE(response_status, 'draft')) = 'manual' THEN 'draft'
+                ELSE response_status
+            END
+        WHERE id = ?
+          AND LOWER(COALESCE(response_status, 'draft')) NOT IN ('sent', 'sending')
+        """,
+        (rating, RATING_SCORES[rating], scam_type or None, action, action, action,
+         json.dumps(findings), len(findings), submission_id),
+    )
+    conn.commit()
+    conn.close()
+    return True, "Reply saved. Check the preview, then approve and send."
 
 
 if __name__ == "__main__":
