@@ -39,6 +39,13 @@ AUTO_SEND_ENABLED = os.getenv("AUTO_SEND_ENABLED", "false").strip().lower() in {
 AUTO_SEND_INTERVAL_SECONDS = int(os.getenv("AUTO_SEND_INTERVAL_SECONDS", "15"))
 MAX_SEND_ATTEMPTS = int(os.getenv("MAX_SEND_ATTEMPTS", "3"))
 
+# Website-form screenshots are replied to automatically only when the automatic
+# review read them with HIGH confidence, and only for submissions received at or
+# after SCREENSHOT_AUTO_SEND_AFTER (UTC), so older drafts are never mailed.
+# Set AUTO_SEND_SCREENSHOTS=false to approve every screenshot reply by hand.
+AUTO_SEND_SCREENSHOTS = os.getenv("AUTO_SEND_SCREENSHOTS", "true").strip().lower() in {"1", "true", "yes", "on"}
+SCREENSHOT_AUTO_SEND_AFTER = os.getenv("SCREENSHOT_AUTO_SEND_AFTER", "2026-12-15 11:05:00").strip()
+
 # Public website: after the "Get it checked" form is sent, people are taken
 # back to the copy of the site they came from (see _website_base).
 WEBSITE_URL = os.getenv("WEBSITE_URL", "https://scamwatcher.com.au").strip().rstrip("/")
@@ -926,14 +933,28 @@ def get_pending_auto_send_ids(limit=25):
           AND COALESCE(response_status, 'draft') IN ('draft', 'failed')
           AND COALESCE(proposed_response, '') <> ''
           AND COALESCE(send_attempts, 0) < ?
-          -- Only ever auto-reply to people who forwarded an email to us. Direct
-          -- emails (and older records saved before this was tracked) need a
-          -- person to click "Approve and Send".
-          AND submission_type = 'forwarded'
+          AND (
+            -- Emails forwarded to us by a person. Direct emails (the "sender"
+            -- is usually the scammer) and older records always wait for a person.
+            submission_type = 'forwarded'
+            OR
+            -- Website-form screenshots, once the automatic review has read them
+            -- with HIGH confidence. Medium/low confidence, unreadable images,
+            -- failed reviews and older submissions wait for a person.
+            (submission_type = 'web_form'
+             AND SCREENSHOTS_OK = 1
+             AND COALESCE(screenshot_files, '[]') <> '[]'
+             AND LOWER(COALESCE(confidence_label, '')) = 'high'
+             AND COALESCE(auto_review, '') <> ''
+             AND COALESCE(auto_review, '') NOT LIKE '%"readable": false%'
+             AND COALESCE(auto_review_error, '') = ''
+             AND created_at IS NOT NULL
+             AND datetime(created_at) >= datetime(?))
+          )
         ORDER BY datetime(received_at) ASC, id ASC
         LIMIT ?
-        """,
-        (MAX_SEND_ATTEMPTS, limit),
+        """.replace("SCREENSHOTS_OK", "1" if AUTO_SEND_SCREENSHOTS else "0"),
+        (MAX_SEND_ATTEMPTS, SCREENSHOT_AUTO_SEND_AFTER, limit),
     ).fetchall()
     conn.close()
     return [row["id"] for row in rows]
@@ -1148,6 +1169,8 @@ def get_csrf_token():
 app.jinja_env.globals["csrf_token"] = get_csrf_token
 app.jinja_env.globals["auto_send_enabled"] = AUTO_SEND_ENABLED
 app.jinja_env.globals["auto_review_enabled"] = auto_review.is_enabled()
+app.jinja_env.globals["auto_send_screenshots"] = AUTO_SEND_ENABLED and AUTO_SEND_SCREENSHOTS
+app.jinja_env.globals["screenshot_auto_send_after"] = SCREENSHOT_AUTO_SEND_AFTER
 
 
 @app.template_filter("clean_sender")
