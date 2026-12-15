@@ -587,6 +587,16 @@ def build_html_email(submission):
     else:
         next_step = "If the message isn't relevant to you, you can safely ignore it."
 
+    # Break the advice into short numbered steps: far easier to read than one
+    # long paragraph. Falls back to the general next step if there is no advice.
+    steps = [s.strip() for s in re.split(r"(?<=[.!?])\s+", action.strip()) if s.strip()] or [next_step]
+    steps_html = "".join(
+        f'<tr><td valign="top" style="width:34px; padding:0 0 14px 0;">'
+        f'<div style="width:24px; height:24px; border-radius:12px; background:#0F1E45; color:#FFFFFF; font-size:13px; font-weight:700; line-height:24px; text-align:center;">{i}</div></td>'
+        f'<td valign="top" style="padding:1px 0 14px 0; font-size:16px; line-height:1.5; color:#1F2937;">{html_escape(s)}</td></tr>'
+        for i, s in enumerate(steps[:6], 1)
+    )
+
     font = "-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
     navy = "#0F1E45"
     ink = "#1F2937"
@@ -646,11 +656,15 @@ def build_html_email(submission):
 
     tip_html = ""
     for check in submission.get("review_checks") or []:
-        if check.get("key") == "known_scams" and check.get("status") in ("fail", "caution") and check.get("details"):
+        tip_text = (check.get("details") or [""])[-1] if check.get("key") == "known_scams" else ""
+        # Notes written for reviewers (not for the person) never go in the email.
+        if tip_text and ("reviewer" in tip_text.lower() or "keyword library" in tip_text.lower()):
+            tip_text = ""
+        if tip_text and check.get("status") in ("fail", "caution"):
             tip_html = f"""
             <tr><td style="padding:20px 32px 0 32px;">
                 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#F5F7FA; border-radius:6px;">
-                    <tr><td style="padding:14px 18px; font-size:14px; line-height:1.55; color:{ink};"><strong style="color:{navy};">Good to know:</strong> {html_escape(check["details"][-1])}</td></tr>
+                    <tr><td style="padding:14px 18px; font-size:14px; line-height:1.55; color:{ink};"><strong style="color:{navy};">Good to know:</strong> {html_escape(tip_text)}</td></tr>
                 </table>
             </td></tr>"""
 
@@ -658,7 +672,7 @@ def build_html_email(submission):
         channel = submission.get("channel") or ""
         shots = len(submission.get("screenshot_files") or [])
         sent_rows = [
-            ("Sent through", "Our website"),
+            ("Sent through", "Website submission"),
             ("Received by", channel if channel and channel != "Not stated" else ""),
             ("Screenshots", str(shots) if shots else ""),
             ("Your notes", sanitize_preview(submission.get("body") or "", 400) if submission.get("body") else ""),
@@ -718,8 +732,8 @@ def build_html_email(submission):
 
     <tr><td style="padding:28px 32px 0 32px;">
         {section_title("What to do now")}
-        <div style="font-size:16px; line-height:1.6; color:{ink}; font-weight:600;">{html_escape(action)}</div>
-        <div style="font-size:15px; line-height:1.6; color:{ink}; margin-top:10px;">{html_escape(next_step)} Use contact details you already trust, such as the official app, the organisation's website typed in yourself, or the number on your card or bill.</div>
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">{steps_html}</table>
+        <div style="font-size:14px; line-height:1.6; color:{muted}; margin-top:6px;">Always use contact details you already trust: the official app, a website address you type in yourself, or the number on your card or bill.</div>
     </td></tr>
 
     {tip_html}
