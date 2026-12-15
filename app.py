@@ -537,204 +537,260 @@ def build_attachment_insight_lines(submission):
     return deduped
 
 
+def _email_date(value):
+    """'2026-12-15 10:47:12' (UTC) -> '15 Dec 2026'. Falls back to the raw text."""
+    text = str(value or "").strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text[:19], fmt).strftime("%d %b %Y").lstrip("0")
+        except Exception:
+            continue
+    return text or "Unknown"
+
+
+# Wording and colours for each assessment in the reply email.
+EMAIL_VERDICTS = {
+    "high": ("High risk", "This looks like a scam.", "#B42318", "#FEF3F2", "#FECDCA"),
+    "attention": ("Needs attention", "Treat this message with caution.", "#B54708", "#FFFAEB", "#FEDF89"),
+    "low": ("Low risk", "We found no clear signs of a scam.", "#067647", "#ECFDF3", "#ABEFC6"),
+}
+EMAIL_LOGO_URL = os.getenv("SCAMWATCHER_LOGO_URL", "").strip() or "https://scamwatcher.onrender.com/static/logo.png"
+
+
+def _verdict_key(risk):
+    risk = (risk or "").lower()
+    if "high" in risk:
+        return "high"
+    if "attention" in risk or "medium" in risk:
+        return "attention"
+    return "low"
+
+
 def build_html_email(submission):
     risk = submission.get("risk_rating") or "Needs Attention"
+    vkey = _verdict_key(risk)
+    v_label, v_line, v_fg, v_bg, v_border = EMAIL_VERDICTS[vkey]
     action = submission.get("recommended_action") or ""
     findings = normalize_findings(submission.get("findings") or [])
     reference_code = make_reference_code(submission.get("id"))
     attachment_lines = build_attachment_insight_lines(submission)
-
-    risk_lower = risk.lower()
-    if "high" in risk_lower:
-        risk_color = "#b91c1c"
-    elif "attention" in risk_lower:
-        risk_color = "#b45309"
-    else:
-        risk_color = "#1d4ed8"
-
-    findings_items = ""
-    for finding in findings[:5]:
-        findings_items += f"<li>{html_escape(finding)}</li>"
-
-    if not findings_items:
-        findings_items = "<li>No findings available.</li>"
-
-    attachment_items = ""
-    for line in attachment_lines[:5]:
-        attachment_items += f"<li>{html_escape(line)}</li>"
-
-    attachment_box = ""
-    if attachment_items:
-        attachment_box = f"""
-            <div style="background:#f9fafb; border:1px solid #e5e7eb; border-radius:10px; padding:14px 16px; margin:0 0 22px 0;">
-                <div style="font-size:14px; font-weight:700; color:#111827; margin-bottom:8px;">
-                    Attachment Insight:
-                </div>
-                <ul style="margin:0 0 0 20px; padding:0; color:#111827; line-height:1.6;">
-                    {attachment_items}
-                </ul>
-            </div>
-        """
-
-    if "low" in risk.lower():
-        guidance_strong = "No immediate action is required. If this message is not relevant, it can be safely ignored."
-        guidance = "If you are considering engaging, ensure any response or action is appropriate for your situation."
-    elif "high" in risk.lower():
-        if attachment_lines:
-            guidance_strong = "Do not open the attachment, click any links, or act on this email unless it has been independently verified."
-        else:
-            guidance_strong = "Do not click any links, reply, or act on this email unless it has been independently verified."
-        guidance = "Verify any request using contact details sourced independently from the email, and do not rely on any attachment without verification."
-    else:
-        guidance_strong = "We recommend not taking action until this request has been independently verified."
-        guidance = "Verify any request using contact details sourced independently from the email, and do not rely on any attachment without verification."
-
     is_web_form = (submission.get("submission_type") or "") == "web_form"
-    original_from = html_escape(submission.get("from_header") or ("ScamWatcher website form" if is_web_form else "Unknown sender"))
-    original_subject = html_escape(submission.get("subject") or "(No subject)")
-    original_received = html_escape(submission.get("received_at") or "Unknown")
-    original_excerpt = html_escape(sanitize_preview(submission.get("body") or ""))
-    attachment_names = submission.get("attachment_names") or []
+    scam_type = submission.get("scam_type") or ""
 
-    divider = "-" * 112
+    if vkey == "high":
+        if attachment_lines and not is_web_form:
+            next_step = "Don't open the attachment, click any links or reply until you have checked it independently."
+        else:
+            next_step = "Don't click any links, reply or make a payment until you have checked it independently."
+    elif vkey == "attention":
+        next_step = "Hold off acting on it until you have checked the request independently."
+    else:
+        next_step = "If the message isn't relevant to you, you can safely ignore it."
 
-    status_styles = {
-        "fail": ("Warning", "#fef2f2", "#991b1b", "#fecaca"),
-        "caution": ("Caution", "#fffbeb", "#92400e", "#fde68a"),
-        "pass": ("OK", "#f0fdf4", "#166534", "#bbf7d0"),
-        "info": ("Info", "#eff6ff", "#1d4ed8", "#bfdbfe"),
-    }
-    check_rows = ""
-    for check in submission.get("review_checks") or []:
-        label, bg, fg, border = status_styles.get(check.get("status"), status_styles["info"])
-        check_rows += f"""
+    font = "-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+    navy = "#0F1E45"
+    ink = "#1F2937"
+    muted = "#6B7280"
+    line = "#E5E7EB"
+
+    def section_title(text):
+        return (f'<div style="font-size:12px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; '
+                f'color:{muted}; margin:0 0 10px 0;">{html_escape(text)}</div>')
+
+    findings_html = ""
+    if findings:
+        rows = "".join(
+            f'<tr><td valign="top" style="padding:0 10px 10px 0; color:{v_fg}; font-size:15px; line-height:1.5;">&#9679;</td>'
+            f'<td valign="top" style="padding:0 0 10px 0; color:{ink}; font-size:15px; line-height:1.5;">{html_escape(f)}</td></tr>'
+            for f in findings[:5]
+        )
+        findings_html = f"""
+            <tr><td style="padding:28px 32px 4px 32px;">
+                {section_title("Why we think this")}
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">{rows}</table>
+            </td></tr>"""
+
+    # The four-part check runs on email headers and wording. For screenshots it
+    # has little to go on, so its "OK" rows would only confuse people.
+    checks_html = ""
+    if not is_web_form and submission.get("review_checks"):
+        styles = {
+            "fail": ("Warning", "#B42318", "#FEF3F2"),
+            "caution": ("Caution", "#B54708", "#FFFAEB"),
+            "pass": ("Passed", "#067647", "#ECFDF3"),
+            "info": ("Info", "#1D4E89", "#EFF4FB"),
+        }
+        rows = ""
+        for check in submission.get("review_checks") or []:
+            label, fg, bg = styles.get(check.get("status"), styles["info"])
+            rows += f"""
                 <tr>
-                    <td valign="top" style="padding:8px 10px 8px 0; font-weight:700; color:#111827; white-space:nowrap;">{html_escape(check.get("title"))}</td>
-                    <td valign="top" style="padding:8px 10px;"><span style="display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; background:{bg}; color:{fg}; border:1px solid {border};">{label}</span></td>
-                    <td valign="top" style="padding:8px 0; color:#111827;">{html_escape(check.get("headline"))}</td>
+                    <td valign="top" style="padding:12px 12px 12px 0; border-top:1px solid {line}; font-size:14px; font-weight:600; color:{ink}; width:34%;">{html_escape(check.get("title"))}</td>
+                    <td valign="top" style="padding:12px 12px 12px 0; border-top:1px solid {line}; width:84px;"><span style="display:inline-block; padding:3px 10px; border-radius:4px; font-size:12px; font-weight:700; color:{fg}; background:{bg};">{label}</span></td>
+                    <td valign="top" style="padding:12px 0; border-top:1px solid {line}; font-size:14px; line-height:1.5; color:{ink};">{html_escape(check.get("headline"))}</td>
                 </tr>"""
-    checks_box = ""
-    if check_rows:
-        checks_box = f"""
-            <div style="font-size:14px; font-weight:700; color:#111827; margin-bottom:6px;">How we checked it:</div>
-            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse; margin:0 0 22px 0; font-size:14px; line-height:1.5;">
-                {check_rows}
-            </table>
-        """
+        checks_html = f"""
+            <tr><td style="padding:24px 32px 4px 32px;">
+                {section_title("How we checked it")}
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse; border-bottom:1px solid {line};">{rows}</table>
+            </td></tr>"""
 
-    tip_box = ""
+    attachment_html = ""
+    if attachment_lines and not is_web_form:
+        items = "".join(f'<div style="margin:0 0 6px 0;">{html_escape(l)}</div>' for l in attachment_lines[:5])
+        attachment_html = f"""
+            <tr><td style="padding:24px 32px 4px 32px;">
+                {section_title("About the attachment")}
+                <div style="font-size:14px; line-height:1.55; color:{ink};">{items}</div>
+            </td></tr>"""
+
+    tip_html = ""
     for check in submission.get("review_checks") or []:
         if check.get("key") == "known_scams" and check.get("status") in ("fail", "caution") and check.get("details"):
-            tip_box = f"""
-            <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; padding:12px 14px; margin:0 0 22px 0; color:#1e3a8a; font-size:14px; line-height:1.6;">
-                <strong>Tip:</strong> {html_escape(check["details"][-1])}
-            </div>
-            """
+            tip_html = f"""
+            <tr><td style="padding:20px 32px 0 32px;">
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#F5F7FA; border-radius:6px;">
+                    <tr><td style="padding:14px 18px; font-size:14px; line-height:1.55; color:{ink};"><strong style="color:{navy};">Good to know:</strong> {html_escape(check["details"][-1])}</td></tr>
+                </table>
+            </td></tr>"""
 
-    scam_type_box = ""
+    if is_web_form:
+        channel = submission.get("channel") or ""
+        shots = len(submission.get("screenshot_files") or [])
+        sent_rows = [
+            ("Sent through", "Our website"),
+            ("Received by", channel if channel and channel != "Not stated" else ""),
+            ("Screenshots", str(shots) if shots else ""),
+            ("Your notes", sanitize_preview(submission.get("body") or "", 400) if submission.get("body") else ""),
+        ]
+    else:
+        sent_rows = [
+            ("From", submission.get("from_header") or "Unknown sender"),
+            ("Subject", submission.get("subject") or "(No subject)"),
+            ("Attachments", ", ".join((submission.get("attachment_names") or [])[:5])),
+            ("Excerpt", sanitize_preview(submission.get("body") or "", 400)),
+        ]
+    sent_rows = [("Reference", reference_code), ("Received", _email_date(submission.get("received_at")))] + sent_rows
+    sent_html = "".join(
+        f'<tr><td valign="top" style="padding:4px 14px 4px 0; font-size:13px; color:{muted}; white-space:nowrap; width:110px;">{html_escape(k)}</td>'
+        f'<td valign="top" style="padding:4px 0; font-size:13px; line-height:1.5; color:{ink}; word-break:break-word;">{html_escape(v)}</td></tr>'
+        for k, v in sent_rows if v
+    )
+
+    scam_type_html = (
+        f'<div style="font-size:15px; color:{ink}; margin-top:6px;"><span style="color:{muted};">Likely type:</span> '
+        f'<strong>{html_escape(scam_type)}</strong></div>'
+    ) if scam_type else ""
+
+    return f"""<!DOCTYPE html>
+<html lang="en-AU">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Your ScamWatcher assessment</title></head>
+<body style="margin:0; padding:0; background:#F3F5F8; font-family:{font}; color:{ink}; -webkit-font-smoothing:antialiased;">
+<div style="display:none; max-height:0; overflow:hidden; opacity:0;">{html_escape(v_label)}: {html_escape(v_line)} Reference {html_escape(reference_code)}.</div>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#F3F5F8;">
+<tr><td align="center" style="padding:32px 12px;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" style="width:100%; max-width:600px; background:#FFFFFF; border:1px solid {line}; border-radius:8px; overflow:hidden;">
+
+    <tr><td style="background:{navy}; padding:20px 32px;">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>
+            <td valign="middle" style="width:40px; padding-right:12px;"><img src="{html_escape(EMAIL_LOGO_URL)}" width="36" height="36" alt="" style="display:block; border:0; border-radius:6px; background:#FFFFFF;"></td>
+            <td valign="middle" style="font-size:19px; font-weight:700; color:#FFFFFF; letter-spacing:-0.01em;">ScamWatcher</td>
+            <td valign="middle" align="right" style="font-size:12px; color:#C9D3E3; line-height:1.4;">Scam assessment<br><span style="color:#FFFFFF; font-weight:600;">{html_escape(reference_code)}</span></td>
+        </tr></table>
+    </td></tr>
+    <tr><td style="height:4px; background:#E2B84B; line-height:4px; font-size:0;">&nbsp;</td></tr>
+
+    <tr><td style="padding:32px 32px 8px 32px; font-size:15px; line-height:1.6; color:{ink};">
+        Hello,<br><br>
+        Thank you for sending us this message to check. Here is our assessment and what we recommend you do.
+    </td></tr>
+
+    <tr><td style="padding:20px 32px 0 32px;">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:{v_bg}; border:1px solid {v_border}; border-left:5px solid {v_fg}; border-radius:6px;">
+            <tr><td style="padding:18px 22px;">
+                <div style="font-size:12px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; color:{v_fg};">Our assessment</div>
+                <div style="font-size:22px; font-weight:700; color:{v_fg}; margin-top:4px; line-height:1.25;">{html_escape(v_label)}</div>
+                <div style="font-size:15px; color:{ink}; margin-top:4px;">{html_escape(v_line)}</div>
+                {scam_type_html}
+            </td></tr>
+        </table>
+    </td></tr>
+
+    <tr><td style="padding:28px 32px 0 32px;">
+        {section_title("What to do now")}
+        <div style="font-size:16px; line-height:1.6; color:{ink}; font-weight:600;">{html_escape(action)}</div>
+        <div style="font-size:15px; line-height:1.6; color:{ink}; margin-top:10px;">{html_escape(next_step)} Use contact details you already trust, such as the official app, the organisation's website typed in yourself, or the number on your card or bill.</div>
+    </td></tr>
+
+    {tip_html}
+    {findings_html}
+    {checks_html}
+    {attachment_html}
+
+    <tr><td style="padding:28px 32px 0 32px;">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-top:1px solid {line};">
+            <tr><td style="padding:20px 0 0 0; font-size:14px; line-height:1.6; color:{ink};">
+                <strong>Already clicked, paid or shared details?</strong> Contact your bank straight away, change any passwords you entered, and call IDCARE on 1800 595 160 for free support.
+            </td></tr>
+        </table>
+    </td></tr>
+
+    <tr><td style="padding:28px 32px 32px 32px; font-size:15px; line-height:1.6; color:{ink};">
+        Kind regards,<br>
+        <strong style="color:{navy};">The ScamWatcher team</strong>
+    </td></tr>
+
+    <tr><td style="background:#F8FAFC; border-top:1px solid {line}; padding:22px 32px;">
+        {section_title("What you sent us")}
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">{sent_html}</table>
+        <div style="font-size:12px; color:{muted}; margin-top:10px;">Links have been removed from this copy for your safety.</div>
+    </td></tr>
+
+</table>
+
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" style="width:100%; max-width:600px;">
+    <tr><td style="padding:20px 32px; font-size:12px; line-height:1.6; color:{muted}; text-align:center;">
+        ScamWatcher is an independent advisory service. We are not a government agency, bank, telco or police service, and we are not affiliated with the Australian Government's Scamwatch. We will never ask for your passwords, PINs or payment.<br><br>
+        Our assessment is general guidance, not a guarantee. To ask us to delete what you sent, email privacy@scamwatcher.com.au.<br>
+        Reference {html_escape(reference_code)}
+    </td></tr>
+</table>
+
+</td></tr>
+</table>
+</body>
+</html>
+"""
+
+
+def build_plain_text_email(submission):
+    """Plain-text version for mail apps that don't show HTML."""
+    vkey = _verdict_key(submission.get("risk_rating"))
+    v_label, v_line = EMAIL_VERDICTS[vkey][:2]
+    findings = normalize_findings(submission.get("findings") or [])
+    lines = [
+        "Hello,",
+        "",
+        "Thank you for sending us this message to check. Here is our assessment and what we recommend you do.",
+        "",
+        f"OUR ASSESSMENT: {v_label}. {v_line}",
+    ]
     if submission.get("scam_type"):
-        scam_type_box = f"""
-            <div style="font-size:14px; font-weight:700; color:#111827; margin-bottom:4px;">Likely scam type:</div>
-            <div style="font-size:14px; color:#991b1b; font-weight:700; margin-bottom:14px;">{html_escape(submission.get("scam_type"))}</div>
-        """
-
-    original_attachment_block = ""
-    if attachment_names:
-        original_attachment_block = f"""
-                <div style="margin-top:10px;"><strong>Attachments:</strong> {html_escape(', '.join(attachment_names[:5]))}</div>
-        """
-
-    return f"""
-    <html>
-    <body style="margin:0; padding:20px; background:#ffffff; font-family:Arial, sans-serif; font-size:14px; color:#111827; line-height:1.6;">
-        <div style="max-width:640px; margin:0 auto;">
-
-            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse; margin-bottom:24px;">
-                <tr>
-                    <td valign="top" style="font-size:20px; font-weight:700; color:#0f2d5c;">
-                        ScamWatcher
-                    </td>
-                    <td valign="top" align="right" style="font-size:11px; font-weight:500; color:#6b7280; line-height:1.2; white-space:nowrap;">
-                        Helping people stay safe in a digital world
-                    </td>
-                </tr>
-            </table>
-
-            <div style="font-size:14px; color:#111827; margin-bottom:10px;">Hi there,</div>
-
-            <div style="font-size:14px; color:#111827; margin-bottom:18px;">
-                You requested this review via ScamWatcher — outcome details are below.
-            </div>
-
-            <div style="font-size:13px; color:#6b7280; margin-bottom:18px;">
-                Reference: <strong>{html_escape(reference_code)}</strong>
-            </div>
-
-            <div style="font-size:14px; font-weight:700; color:#111827; margin-bottom:4px;">
-                Assessment result:
-            </div>
-            <div style="font-size:14px; font-weight:700; color:{risk_color}; margin-bottom:14px;">
-                {html_escape(risk)}.
-            </div>
-
-            {scam_type_box}
-
-            <div style="font-size:14px; font-weight:700; color:#111827; margin-bottom:4px;">
-                Recommended Action:
-            </div>
-            <div style="font-size:14px; font-weight:700; color:#0f4c8a; margin-bottom:28px;">
-                {html_escape(action)}
-            </div>
-
-            {checks_box}
-
-            <div style="font-size:14px; font-weight:700; color:#111827; margin-bottom:8px;">
-                What ScamWatcher observed:
-            </div>
-            <ul style="margin:0 0 22px 20px; padding:0; color:#111827;">
-                {findings_items}
-            </ul>
-
-            {attachment_box}
-
-            {tip_box}
-
-            <div style="font-size:14px; line-height:1.7; font-weight:700; font-style:italic; color:#111827; margin-bottom:12px;">
-                {html_escape(guidance_strong)}
-            </div>
-
-            <div style="font-size:14px; line-height:1.7; color:#111827; margin-bottom:34px;">
-                {html_escape(guidance)}
-            </div>
-
-            <div style="font-size:14px; color:#111827; margin-bottom:10px;">Regards,</div>
-            <div style="font-size:14px; font-weight:700; color:#111827;">Serena</div>
-            <div style="font-size:14px; color:#111827; margin-top:6px;">ScamWatcher Advisor</div>
-            <div style="font-size:12px; color:#111827; margin-top:8px;">
-                Independent advisory service.
-            </div>
-
-            <div style="margin-top:28px; margin-bottom:18px; font-size:12px; line-height:1.4; color:#6b7280; white-space:pre-wrap; word-break:break-word; overflow-wrap:anywhere;">{divider}</div>
-
-            <div style="margin-top:0; font-size:14px; font-weight:700; color:#111827; margin-bottom:8px;">
-                Original Email (for reference)
-            </div>
-            <div style="font-size:13px; line-height:1.6; color:#374151;">
-                <div><strong>Reference:</strong> {html_escape(reference_code)}</div>
-                <div><strong>From:</strong> {original_from}</div>
-                <div><strong>Subject:</strong> {original_subject}</div>
-                <div><strong>Received:</strong> {original_received}</div>
-                {original_attachment_block}
-                <div style="margin-top:10px;"><strong>Original Message Excerpt:</strong> {original_excerpt}</div>
-                <div style="margin-top:8px; font-size:12px; color:#6b7280;">
-                    Links have been removed from this reply for safety.
-                </div>
-            </div>
-
-        </div>
-    </body>
-    </html>
-    """
+        lines.append(f"Likely type: {submission.get('scam_type')}")
+    lines += ["", "WHAT TO DO NOW", submission.get("recommended_action") or ""]
+    if findings:
+        lines += ["", "WHY WE THINK THIS"] + [f"- {f}" for f in findings[:5]]
+    lines += [
+        "",
+        "Already clicked, paid or shared details? Contact your bank straight away, change any passwords you entered, and call IDCARE on 1800 595 160 for free support.",
+        "",
+        "Kind regards,",
+        "The ScamWatcher team",
+        "",
+        f"Reference: {make_reference_code(submission.get('id'))}",
+        "ScamWatcher is an independent advisory service, not affiliated with the Australian Government's Scamwatch. We will never ask for your passwords, PINs or payment.",
+    ]
+    return "\n".join(lines)
 
 
 def send_email(to, subject, body, html_body=None, bcc=None):
@@ -908,8 +964,8 @@ def send_submission_response(submission_id, manual=False):
 
         send_email(
             to=to_email,
-            subject=f"ScamWatcher Review – {reference_code} – {original_subject}",
-            body=submission.get("proposed_response") or "ScamWatcher review attached.",
+            subject=f"Your ScamWatcher assessment: {EMAIL_VERDICTS[_verdict_key(submission.get('risk_rating'))][0]} ({reference_code})",
+            body=build_plain_text_email(submission),
             html_body=html_body,
             bcc=AUDIT_BCC_EMAIL,
         )
