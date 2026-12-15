@@ -265,7 +265,11 @@
             <form method="POST">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 {% if status == 'sent' %}
-                    <button class="btn" type="button" disabled>Reply sent</button>
+                    <button class="btn btn-quiet" name="action" value="resend"
+                            onclick="return confirm('Send this reply again to {{ s.sent_to_email or s.submitter_email }}?');">
+                        Send again
+                    </button>
+                    <p class="helper">Sends the reply again with the current design and wording.</p>
                 {% elif status == 'sending' %}
                     <button class="btn" type="button" disabled>Sending…</button>
                 {% elif status == 'manual' %}

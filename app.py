@@ -1353,6 +1353,21 @@ def submission_detail(submission_id):
             flash(message, "success" if success else "error")
             return redirect(url_for("submission_detail", submission_id=submission_id))
 
+        if action == "resend":
+            if (submission.get("response_status") or "").lower() != "sent":
+                flash("Only a reply that has already been sent can be sent again.", "error")
+                return redirect(url_for("submission_detail", submission_id=submission_id))
+            conn = get_connection()
+            conn.execute(
+                "UPDATE submissions SET response_status = 'draft', send_attempts = 0 WHERE id = ? AND LOWER(COALESCE(response_status, '')) = 'sent'",
+                (submission_id,),
+            )
+            conn.commit()
+            conn.close()
+            success, message = send_submission_response(submission_id, manual=True)
+            flash(message, "success" if success else "error")
+            return redirect(url_for("submission_detail", submission_id=submission_id))
+
         if action == "auto_review":
             success, message = auto_review.review_submission(submission_id, force=True)
             flash(message, "success" if success else "error")
