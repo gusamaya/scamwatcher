@@ -702,8 +702,9 @@ def build_html_email(submission):
 <body style="margin:0; padding:0; background:#F3F5F8; font-family:{font}; color:{ink}; -webkit-font-smoothing:antialiased;">
 <div style="display:none; max-height:0; overflow:hidden; opacity:0;">{html_escape(v_label)}: {html_escape(v_line)} Reference {html_escape(reference_code)}.</div>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#F3F5F8;">
-<tr><td align="center" style="padding:32px 12px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" style="width:100%; max-width:600px; background:#FFFFFF; border:1px solid {line}; border-radius:8px; overflow:hidden;">
+<tr><td align="center" style="padding:32px 16px;">
+<!--[if mso]><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="760" align="center"><tr><td><![endif]-->
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%; max-width:760px; background:#FFFFFF; border:1px solid {line}; border-radius:8px; overflow:hidden;">
 
     <tr><td style="background:{navy}; padding:20px 32px;">
         <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>
@@ -762,13 +763,14 @@ def build_html_email(submission):
 
 </table>
 
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" style="width:100%; max-width:600px;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%; max-width:760px;">
     <tr><td style="padding:20px 32px; font-size:12px; line-height:1.6; color:{muted}; text-align:center;">
         ScamWatcher is an independent advisory service. We are not a government agency, bank, telco or police service, and we are not affiliated with the Australian Government's Scamwatch. We will never ask for your passwords, PINs or payment.<br><br>
         Our assessment is general guidance, not a guarantee. To ask us to delete what you sent, email privacy@scamwatcher.com.au.<br>
         Reference {html_escape(reference_code)}
     </td></tr>
 </table>
+<!--[if mso]></td></tr></table><![endif]-->
 
 </td></tr>
 </table>
