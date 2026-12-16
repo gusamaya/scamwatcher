@@ -551,10 +551,49 @@ def _email_date(value):
 # Wording and colours for each assessment in the reply email.
 EMAIL_VERDICTS = {
     "high": ("High risk", "This looks like a scam.", "#B42318", "#FEF3F2", "#FECDCA"),
-    "attention": ("Needs attention", "Treat this message with caution.", "#B54708", "#FFFAEB", "#FEDF89"),
-    "low": ("Low risk", "We found no clear signs of a scam.", "#067647", "#ECFDF3", "#ABEFC6"),
+    "attention": ("Be cautious", "Some details could point to a scam. Don't act on it until you've confirmed it yourself.", "#B54708", "#FFFAEB", "#FEDF89"),
+    # Never "safe": we can't confirm any message is genuine. Neutral blue, not green.
+    "low": ("No obvious warning signs", "We didn't find the usual signs of a scam. That doesn't guarantee it's genuine, so confirm it yourself before you act.", "#1D4E89", "#EFF4FB", "#C9D7EA"),
 }
 EMAIL_LOGO_URL = os.getenv("SCAMWATCHER_LOGO_URL", "").strip() or "https://scamwatcher.onrender.com/static/logo.png"
+
+
+# How to confirm a message yourself. Shown in every reply, whatever the verdict.
+CONFIRM_STEPS = [
+    ("About an account (bank, myGov, telco, tolls)", "Open the official app, or type the website address yourself, and sign in there. Don't use links or numbers from the message."),
+    ("About an order or delivery", "Check the order in the store's own app or website, or track it in the Australia Post or courier app."),
+    ("An invoice or changed bank details", "Call the supplier on a phone number you already have before you pay anything."),
+    ("From someone you know", "Contact them another way, such as calling the number already saved in your phone."),
+]
+
+# Wording a reply must never use: we can't promise a message is safe or genuine.
+UNSAFE_PROMISE_PATTERNS = [
+    r"\b(is|it's|looks|appears|seems)\s+(to\s+be\s+)?(completely\s+|totally\s+|perfectly\s+)?(safe|legitimate|legit|genuine|authentic|trustworthy)\b",
+    r"\bsafe\s+to\s+(open|click|reply|pay|use|proceed|ignore)\b",
+    r"\b100\s?%",
+    r"\bnot\s+a\s+scam\b",
+    r"\bno\s+risk\b",
+    r"\b(definitely|certainly|guaranteed?)\b",
+]
+
+
+def unsafe_promise_phrases(submission):
+    """Phrases in the customer-facing text that promise a message is safe.
+    Any hit keeps the reply from being sent automatically."""
+    texts = [submission.get("recommended_action") or ""] + [str(f) for f in (submission.get("findings") or [])]
+    negation = re.compile(r"(\b(not|never|no|cannot|without)\b|n't\b)", re.IGNORECASE)
+    hits = []
+    for text in texts:
+        for pattern in UNSAFE_PROMISE_PATTERNS:
+            for match in re.finditer(pattern, text, flags=re.IGNORECASE):
+                # "doesn't guarantee it's genuine", "can't confirm it is safe" are fine:
+                # only a promise counts, so skip phrases negated just before them.
+                before = text[max(0, match.start() - 40):match.start()]
+                before = re.split(r"[.,;:!?]", before)[-1]  # same clause only
+                if negation.search(before):
+                    continue
+                hits.append(match.group(0))
+    return hits
 
 
 def _verdict_key(risk):
@@ -597,6 +636,12 @@ def build_html_email(submission):
         for i, s in enumerate(steps[:6], 1)
     )
 
+    confirm_html = "".join(
+        f'<tr><td style="padding:12px 16px; border-top:{"0" if i == 0 else "1px solid #E5E7EB"}; font-size:14px; line-height:1.55; color:#1F2937;">'
+        f'<strong>{html_escape(title)}:</strong> {html_escape(text)}</td></tr>'
+        for i, (title, text) in enumerate(CONFIRM_STEPS)
+    )
+
     font = "-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
     navy = "#0F1E45"
     ink = "#1F2937"
@@ -610,7 +655,7 @@ def build_html_email(submission):
     findings_html = ""
     if findings:
         rows = "".join(
-            f'<tr><td valign="top" style="padding:0 10px 10px 0; color:{v_fg}; font-size:15px; line-height:1.5;">&#9679;</td>'
+            f'<tr><td valign="top" style="width:18px; padding:0 8px 10px 0; color:{v_fg}; font-size:15px; line-height:1.5;">&#9679;</td>'
             f'<td valign="top" style="padding:0 0 10px 0; color:{ink}; font-size:15px; line-height:1.5;">{html_escape(f)}</td></tr>'
             for f in findings[:5]
         )
@@ -734,7 +779,11 @@ def build_html_email(submission):
     <tr><td style="padding:28px 32px 0 32px;">
         {section_title("What to do now")}
         <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">{steps_html}</table>
-        <div style="font-size:14px; line-height:1.6; color:{muted}; margin-top:6px;">Always use contact details you already trust: the official app, a website address you type in yourself, or the number on your card or bill.</div>
+    </td></tr>
+
+    <tr><td style="padding:24px 32px 0 32px;">
+        {section_title("How to confirm it yourself")}
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border:1px solid {line}; border-radius:6px;">{confirm_html}</table>
     </td></tr>
 
     {tip_html}
@@ -766,7 +815,7 @@ def build_html_email(submission):
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%; max-width:760px;">
     <tr><td style="padding:20px 32px; font-size:12px; line-height:1.6; color:{muted}; text-align:center;">
         ScamWatcher is an independent advisory service. We are not a government agency, bank, telco or police service, and we are not affiliated with the Australian Government's Scamwatch. We will never ask for your passwords, PINs or payment.<br><br>
-        Our assessment is general guidance, not a guarantee. To ask us to delete what you sent, email privacy@scamwatcher.com.au.<br>
+        We can't confirm that any message is genuine or safe. Our assessment is general guidance based on what you sent us, not a guarantee, so always confirm a message yourself before you act. To ask us to delete what you sent, email privacy@scamwatcher.com.au.<br>
         Reference {html_escape(reference_code)}
     </td></tr>
 </table>
@@ -794,6 +843,7 @@ def build_plain_text_email(submission):
     if submission.get("scam_type"):
         lines.append(f"Likely type: {submission.get('scam_type')}")
     lines += ["", "WHAT TO DO NOW", submission.get("recommended_action") or ""]
+    lines += ["", "HOW TO CONFIRM IT YOURSELF"] + [f"- {t}: {d}" for t, d in CONFIRM_STEPS]
     if findings:
         lines += ["", "WHY WE THINK THIS"] + [f"- {f}" for f in findings[:5]]
     lines += [
@@ -804,6 +854,7 @@ def build_plain_text_email(submission):
         "The ScamWatcher team",
         "",
         f"Reference: {make_reference_code(submission.get('id'))}",
+        "We can't confirm that any message is genuine or safe. Our assessment is general guidance, not a guarantee.",
         "ScamWatcher is an independent advisory service, not affiliated with the Australian Government's Scamwatch. We will never ask for your passwords, PINs or payment.",
     ]
     return "\n".join(lines)
@@ -859,7 +910,7 @@ def resolve_submission_recipient(submission):
     )
 
 
-def can_auto_send_submission(submission):
+def can_auto_send_submission(submission, manual=False):
     if not submission:
         return False, "Submission not found."
 
@@ -878,6 +929,9 @@ def can_auto_send_submission(submission):
 
     if status == "manual":
         return False, "Write the reply first: this submission needs a person to review the screenshot."
+
+    if not manual and unsafe_promise_phrases(submission):
+        return False, "Held for review: the wording may promise the message is safe."
 
     return True, ""
 
@@ -964,7 +1018,7 @@ def try_claim_submission_for_sending(submission_id):
 
 def send_submission_response(submission_id, manual=False):
     submission = get_submission(submission_id)
-    allowed, reason = can_auto_send_submission(submission)
+    allowed, reason = can_auto_send_submission(submission, manual=manual)
 
     if not allowed:
         return False, reason
@@ -1418,8 +1472,10 @@ def submission_detail(submission_id):
     except Exception as exc:
         reply_html = f"<p style='font-family:sans-serif'>Preview unavailable: {html_escape(exc)}</p>"
 
+    unsafe_words = unsafe_promise_phrases(submission)
     return render_template(
         "detail.html",
+        unsafe_words=unsafe_words,
         submission=submission,
         reply_html=reply_html,
         counts=get_filter_counts(),

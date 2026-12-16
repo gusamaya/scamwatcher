@@ -81,6 +81,10 @@
             {% endif %}
         </section>
 
+        {% if unsafe_words and status not in ('sent', 'sending') %}
+        <p class="callout is-error"><strong>Check the wording before sending.</strong> The reply may promise the message is safe ("{{ unsafe_words|join('", "') }}"). We never say a message is safe or genuine. Edit the advice, then send. This reply won't be sent automatically.</p>
+        {% endif %}
+
         {% if shots %}
         <section class="section" aria-labelledby="shots-title">
             <h2 class="section-title" id="shots-title">Screenshot{% if shots|length > 1 %}s{% endif %}</h2>

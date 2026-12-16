@@ -247,8 +247,9 @@ def build_response(submission):
         )
     elif "low" in risk_lower:
         guidance = (
-            "No strong scam indicators were found. If this message is not relevant, it can be ignored.\n\n"
-            "Before opening attachments or acting on any request, it is still worth checking it is what you expect."
+            "We didn't find obvious warning signs, but that doesn't guarantee the message is genuine.\n\n"
+            "Before opening attachments or acting on any request, confirm it yourself using the official app or website, "
+            "or a phone number you already have, not details from the message."
         )
     else:
         guidance = (
@@ -1679,7 +1680,7 @@ def analyze_email(submission):
         should_reply = 1
     else:
         risk_rating = "Low Risk"
-        recommended_action = "No strong scam indicators found. This email appears low risk, but still verify before opening attachments or taking action."
+        recommended_action = "We didn't find obvious warning signs, but that doesn't guarantee it's genuine. Before you act, confirm it yourself using the official app or website, or a phone number you already have."
         should_reply = 1
 
     # Final safeguard: strong attachment scenarios cannot be Low Risk

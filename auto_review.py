@@ -73,7 +73,7 @@ Read the text accurately, including names, phone numbers, amounts, links and any
 Then assess it the way an experienced, careful scam reviewer would:
 - High Risk: clear signs of a scam (fees to release money or prizes, requests for codes or PINs, job offers that charge fees, a "relative" on a new number asking for money, guaranteed returns, someone met online asking for money, lookalike links).
 - Needs Attention: some warning signs but it could be genuine; the person should verify before acting.
-- Low Risk: no meaningful warning signs.
+- Low Risk: no obvious warning signs (never described as safe).
 Don't invent details you can't see. If the screenshot is unreadable or isn't a message, say so and use Needs Attention.
 
 Write the advice in plain, warm, practical language for someone who may not be confident with technology. Never ask the person for passwords, PINs or payment. Common Pacific scams to recognise: fake overseas job offers (seasonal or farm work) asking for fees; family money requests from new numbers or hacked accounts; remittance transfers "on hold" needing a fee; prize or mobile-money scams asking for codes; investment or "double your money" schemes spread through churches or groups; online romance needing money."""
@@ -87,10 +87,15 @@ Read the text accurately, including names, phone numbers, amounts and links, and
 Then assess it the way an experienced, careful scam reviewer would:
 - High Risk: clear signs of a scam (payment demands through a link, requests for codes or PINs, lookalike links, a "relative" on a new number asking for money, guaranteed returns, jobs that charge you to start).
 - Needs Attention: some warning signs but it could be genuine; the person should verify before acting.
-- Low Risk: no meaningful warning signs.
+- Low Risk: no obvious warning signs (never described as safe).
 Don't invent details you can't see. If the screenshot is unreadable or isn't a message, say so and use Needs Attention.
 
-Write the advice in plain, warm, practical language. Never ask the person for passwords, PINs or payment. Common Australian scams to recognise: unpaid toll or fine texts (Linkt, state fines); parcel redelivery fees (Australia Post, couriers); ATO and myGov refunds or debts; bank security alerts and "payment on hold"; fake invoices and changed bank details; investment and crypto offers with fake celebrity endorsements; job and task scams; "Hi Mum" messages from new numbers; account takeovers and requests to send back a verification code."""
+Write the advice in plain, warm, practical language. Never ask the person for passwords, PINs or payment. Common Australian scams to recognise: unpaid toll or fine texts (Linkt, state fines); parcel redelivery fees (Australia Post, couriers); ATO and myGov refunds or debts; bank security alerts and "payment on hold"; fake invoices and changed bank details; investment and crypto offers with fake celebrity endorsements; job and task scams; "Hi Mum" messages from new numbers; account takeovers and requests to send back a verification code.
+
+Wording rules, which matter as much as the assessment:
+- Never say or suggest the message is safe, legitimate, genuine, real or trustworthy, and never use "100%", "definitely", "certainly", "guaranteed", "not a scam" or "no risk". No one can confirm that from a screenshot.
+- For Low Risk, say there are no obvious warning signs, and that this doesn't guarantee it's genuine.
+- Whatever the rating, the recommended action must say how to confirm it independently: open the official app or type the website address yourself, check the order in the store's own app, or call a number they already have. Never point them to links or numbers in the message."""
 
 # Which audience the reviewer writes for: "australia" (default) or "pacific".
 REVIEW_AUDIENCE = os.getenv("REVIEW_AUDIENCE", "australia").strip().lower()
