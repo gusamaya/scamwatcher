@@ -270,6 +270,47 @@ def _normalise_analysis_result(result):
     }
 
 
+MAX_EMAIL_IMAGES = 5
+
+
+def _save_email_images(email_record):
+    """Save the pictures in an email (attached or in the body) so the AI
+    review can read them. Skips logos, icons and tracking pixels."""
+    try:
+        import base64
+        import io
+        import uploads
+    except Exception:
+        return []
+    saved = []
+    for att in (email_record.get("attachments") or email_record.get("raw", {}).get("attachments") or []):
+        if len(saved) >= MAX_EMAIL_IMAGES:
+            break
+        if not isinstance(att, dict):
+            continue
+        name = (att.get("filename") or "").lower()
+        if not ((att.get("content_type") or "").startswith("image/")
+                or name.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"))):
+            continue
+        try:
+            data = base64.b64decode(att.get("content_base64") or "")
+        except Exception:
+            continue
+        if len(data) < 8 * 1024:
+            continue
+        try:
+            from PIL import Image
+            width, height = Image.open(io.BytesIO(data)).size
+            if max(width, height) < 400 or min(width, height) < 150:
+                continue
+        except Exception:
+            pass  # Pillow can't open it (e.g. HEIC): keep it if it's big enough
+        stored = uploads.save_image(data)
+        if stored:
+            saved.append(stored)
+    return saved
+
+
 def _insert_submission_flexible(insert_submission, email_record, clean):
     insert_kwargs = {
         "message_id": email_record["message_id"],
@@ -301,6 +342,7 @@ def _insert_submission_flexible(insert_submission, email_record, clean):
         "review_checks": json.dumps(clean.get("review_checks", [])),
         "scam_type": clean.get("scam_type", ""),
         "scam_category": clean.get("scam_category", ""),
+        "screenshot_files": _save_email_images(email_record),
     }
 
     try:
