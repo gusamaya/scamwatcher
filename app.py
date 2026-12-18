@@ -563,7 +563,9 @@ EMAIL_VERDICTS = {
     "high": ("High risk", "This looks like a scam.", "#B42318", "#FEF3F2", "#FECDCA"),
     "attention": ("Be cautious", "Some details could point to a scam. Don't act on it until you've confirmed it yourself.", "#B54708", "#FFFAEB", "#FEDF89"),
     # Never "safe": we can't confirm any message is genuine. Neutral blue, not green.
-    "low": ("No obvious warning signs", "We didn't find the usual signs of a scam. That doesn't guarantee it's genuine, so confirm it yourself before you act.", "#1D4E89", "#EFF4FB", "#C9D7EA"),
+    # People send us a message because something about it worried them, so even
+    # with no warning signs we lean towards checking, and say why.
+    "low": ("Check before you act", "We didn't find any warning signs. Scams change all the time and some are made to look exactly like the real thing, so please confirm it through the official app or website before you act.", "#1D4E89", "#EFF4FB", "#C9D7EA"),
 }
 EMAIL_LOGO_URL = os.getenv("SCAMWATCHER_LOGO_URL", "").strip() or "https://scamwatcher.onrender.com/static/logo.png"
 
@@ -634,7 +636,7 @@ def build_html_email(submission):
     elif vkey == "attention":
         next_step = "Hold off acting on it until you have checked the request independently."
     else:
-        next_step = "If the message isn't relevant to you, you can safely ignore it."
+        next_step = "If you weren't expecting it, you can ignore it. If you were, confirm it through the official app or website before you act."
 
     # Break the advice into short numbered steps: far easier to read than one
     # long paragraph. Falls back to the general next step if there is no advice.
