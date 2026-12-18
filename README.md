@@ -51,6 +51,7 @@ Then open `http://127.0.0.1:5000` and sign in. In production run `gunicorn app:a
 | `ADMIN_TOTP_SECRET` | Recommended | Turns on two-step sign-in: the login also asks for the 6-digit code from an authenticator app. Generate a secret with `python -c "import base64,secrets; print(base64.b32encode(secrets.token_bytes(20)).decode())"`, add it to the app as a time-based key, then set it here. |
 | `AUDIT_BCC_EMAIL` | No | Address that gets a copy of every reply. Empty means no copies. Kept here rather than in the code because the code is public. |
 | `AUTO_SEND_PER_RECIPIENT_PER_DAY` | No | Most automatic replies one address can get in a day (default `3`); more wait for a person. |
+| `AUTO_SEND_UNLIMITED` | No | Comma-separated test addresses that skip the daily per-address limit (the hourly limit still applies). |
 | `AUTO_SEND_PER_HOUR` | No | Most automatic replies in any hour (default `60`); more wait for a person. |
 | `SESSION_HOURS` | No | Hours before a dashboard sign-in expires (default `12`). |
 

@@ -40,6 +40,11 @@ AUDIT_BCC_EMAIL = os.getenv("AUDIT_BCC_EMAIL", "").strip()
 # in the dashboard for a person to approve.
 AUTO_SEND_PER_RECIPIENT_PER_DAY = int(os.getenv("AUTO_SEND_PER_RECIPIENT_PER_DAY", "3"))
 AUTO_SEND_PER_HOUR = int(os.getenv("AUTO_SEND_PER_HOUR", "60"))
+# Our own test addresses (comma-separated) skip the per-address daily limit.
+# The hourly limit still applies to them.
+AUTO_SEND_UNLIMITED = {
+    a.strip().lower() for a in os.getenv("AUTO_SEND_UNLIMITED", "").split(",") if a.strip()
+}
 
 # Off by default: replies wait in the dashboard until an admin clicks
 # "Approve & send". Set AUTO_SEND_ENABLED=true only once you trust the scoring.
@@ -1136,7 +1141,8 @@ def auto_send_limit_reached(to_email):
         ).fetchone()[0]
     finally:
         conn.close()
-    if to_recipient >= AUTO_SEND_PER_RECIPIENT_PER_DAY:
+    if to_recipient >= AUTO_SEND_PER_RECIPIENT_PER_DAY and \
+            (to_email or "").strip().lower() not in AUTO_SEND_UNLIMITED:
         return f"Held for review: this address has already had {to_recipient} replies in the last day."
     if last_hour >= AUTO_SEND_PER_HOUR:
         return "Held for review: the hourly limit on automatic replies has been reached."
