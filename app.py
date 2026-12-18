@@ -946,7 +946,7 @@ def can_auto_send_submission(submission, manual=False):
     if not manual:
         contacts = contact_details_in_reply(submission)
         if contacts:
-            return False, "Held for review: the reply mentions a link, website or phone number (" + ", ".join(contacts[:3]) + ")."
+            return False, "Held for review: the advice points to a website or phone number (" + ", ".join(contacts[:3]) + ")."
         limited = auto_send_limit_reached(resolve_submission_recipient(submission))
         if limited:
             return False, limited
@@ -954,10 +954,12 @@ def can_auto_send_submission(submission, manual=False):
     return True, ""
 
 
-# Links, web addresses and phone numbers in the text we write to the person.
-# A screenshot could carry text meant to steer the automatic review into
-# repeating a scammer's link or number, so any reply that mentions one waits
-# for a person. Government sites and the IDCARE helpline are allowed.
+# Web addresses and phone numbers in the advice we give the person (what to do
+# next). A screenshot could carry text meant to steer the automatic review into
+# telling people to visit a scammer's site or call their number, so advice that
+# names one waits for a person. Government sites and the IDCARE helpline are
+# allowed. Links quoted in the findings (describing the scam message) are
+# fine: they're made unclickable before sending, by defang_links below.
 _CONTACT_PATTERNS = [
     re.compile(r"https?://\S+", re.IGNORECASE),
     re.compile(r"\bwww\.\S+", re.IGNORECASE),
@@ -968,7 +970,7 @@ _ALLOWED_CONTACTS = re.compile(r"(\.gov\.au\b|^1800\s?595\s?160$|^000$)", re.IGN
 
 
 def contact_details_in_reply(submission):
-    texts = [submission.get("recommended_action") or ""] + [str(f) for f in (submission.get("findings") or [])]
+    texts = [submission.get("recommended_action") or ""]
     found = []
     for text in texts:
         for pattern in _CONTACT_PATTERNS:
@@ -977,6 +979,49 @@ def contact_details_in_reply(submission):
                 if value and not _ALLOWED_CONTACTS.search(value) and value not in found:
                     found.append(value)
     return found
+
+
+# Web addresses in a reply, such as the scam's own links quoted in the
+# findings, are written so email apps can't turn them into clickable links:
+# "e.wu.com/abc" becomes "e.wu[.]com/abc" and "https://" becomes "hxxps://".
+# Email addresses and government (.gov.au) sites are left alone.
+_DEFANG_URL = re.compile(
+    r"(?<![\w@.-])((?:https?://)?(?:[a-z0-9-]+\.)+(?:com|net|org|info|io|co|app|xyz|top|site|online|link|shop|live|au|nz|fj|me|ly|cc|ru|cn|uk)\b(?:/[^\s<>\"')]*)?)",
+    re.IGNORECASE,
+)
+
+
+def defang_links(text):
+    if not isinstance(text, str) or "." not in text:
+        return text
+
+    def _fix(match):
+        value = match.group(1)
+        host = re.sub(r"^https?://", "", value, flags=re.IGNORECASE).split("/")[0]
+        if host.lower().endswith(".gov.au"):
+            return value
+        value = re.sub(r"^http", "hxxp", value, flags=re.IGNORECASE)
+        return value.replace(host, host[: host.rfind(".")] + "[.]" + host[host.rfind(".") + 1:], 1)
+
+    return _DEFANG_URL.sub(_fix, text)
+
+
+_EMAIL_TEXT_FIELDS = ("recommended_action", "findings", "observations", "scam_type", "summary", "reason", "risk_summary", "headline")
+
+
+def defanged_for_email(submission):
+    """A copy of the submission with links in its reply text made unclickable."""
+    copy = dict(submission)
+    for key in _EMAIL_TEXT_FIELDS:
+        value = copy.get(key)
+        if isinstance(value, str):
+            copy[key] = defang_links(value)
+        elif isinstance(value, (list, tuple)):
+            copy[key] = [defang_links(v) if isinstance(v, str) else v for v in value]
+    return copy
+
+
+_hold_logged = set()
 
 
 def auto_send_limit_reached(to_email):
@@ -1086,6 +1131,10 @@ def send_submission_response(submission_id, manual=False):
     allowed, reason = can_auto_send_submission(submission, manual=manual)
 
     if not allowed:
+        # Say once in the logs why an automatic reply is waiting for a person.
+        if not manual and reason.startswith("Held") and submission_id not in _hold_logged:
+            _hold_logged.add(submission_id)
+            print(f"[AutoSend] Submission #{submission_id} waiting for a person. {reason}", flush=True)
         return False, reason
 
     if not try_claim_submission_for_sending(submission_id):
@@ -1093,6 +1142,7 @@ def send_submission_response(submission_id, manual=False):
 
     submission = get_submission(submission_id)
     to_email = resolve_submission_recipient(submission)
+    submission = defanged_for_email(submission)
 
     try:
         html_body = build_html_email(submission)
