@@ -12,7 +12,7 @@ from typing import Dict, List, Tuple
 from dotenv import load_dotenv
 
 try:
-    from PyPDF2 import PdfReader
+    from pypdf import PdfReader
     import io
 except Exception:
     PdfReader = None

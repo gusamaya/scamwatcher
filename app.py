@@ -31,7 +31,15 @@ except Exception:
     pass
 
 DB_NAME = os.getenv("DB_PATH", "/var/data/scamwatcher.db")
-AUDIT_BCC_EMAIL = "scamwatcher.audit@gmail.com"
+# Every reply is copied to this address for the audit trail. Set it in the
+# server's environment (not here: this code is public). Empty means no copies.
+AUDIT_BCC_EMAIL = os.getenv("AUDIT_BCC_EMAIL", "").strip()
+
+# Limits on automatic replies, so the form can't be used to send our emails to
+# someone over and over, or to send a flood of them. Anything over a limit waits
+# in the dashboard for a person to approve.
+AUTO_SEND_PER_RECIPIENT_PER_DAY = int(os.getenv("AUTO_SEND_PER_RECIPIENT_PER_DAY", "3"))
+AUTO_SEND_PER_HOUR = int(os.getenv("AUTO_SEND_PER_HOUR", "60"))
 
 # Off by default: replies wait in the dashboard until an admin clicks
 # "Approve & send". Set AUTO_SEND_ENABLED=true only once you trust the scoring.
@@ -84,6 +92,8 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.getenv("SESSION_COOKIE_SECURE", "true").strip().lower() in {"1", "true", "yes", "on"},
+    # Dashboard sign-ins expire after this many hours, even if the browser stays open.
+    PERMANENT_SESSION_LIFETIME=int(os.getenv("SESSION_HOURS", "12")) * 3600,
 )
 # Hard cap on any request body: up to MAX_SCREENSHOTS images, each up to MAX_UPLOAD_MB.
 app.config["MAX_CONTENT_LENGTH"] = (MAX_SCREENSHOTS * MAX_UPLOAD_MB + 1) * 1024 * 1024
@@ -933,7 +943,62 @@ def can_auto_send_submission(submission, manual=False):
     if not manual and unsafe_promise_phrases(submission):
         return False, "Held for review: the wording may promise the message is safe."
 
+    if not manual:
+        contacts = contact_details_in_reply(submission)
+        if contacts:
+            return False, "Held for review: the reply mentions a link, website or phone number (" + ", ".join(contacts[:3]) + ")."
+        limited = auto_send_limit_reached(resolve_submission_recipient(submission))
+        if limited:
+            return False, limited
+
     return True, ""
+
+
+# Links, web addresses and phone numbers in the text we write to the person.
+# A screenshot could carry text meant to steer the automatic review into
+# repeating a scammer's link or number, so any reply that mentions one waits
+# for a person. Government sites and the IDCARE helpline are allowed.
+_CONTACT_PATTERNS = [
+    re.compile(r"https?://\S+", re.IGNORECASE),
+    re.compile(r"\bwww\.\S+", re.IGNORECASE),
+    re.compile(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|info|io|co|app|xyz|top|site|online|link|au|nz|fj)\b(?:/\S*)?", re.IGNORECASE),
+    re.compile(r"(?<!\w)(?:\+?\d[\d\s().-]{7,}\d)(?!\w)"),
+]
+_ALLOWED_CONTACTS = re.compile(r"(\.gov\.au\b|^1800\s?595\s?160$|^000$)", re.IGNORECASE)
+
+
+def contact_details_in_reply(submission):
+    texts = [submission.get("recommended_action") or ""] + [str(f) for f in (submission.get("findings") or [])]
+    found = []
+    for text in texts:
+        for pattern in _CONTACT_PATTERNS:
+            for match in pattern.finditer(text):
+                value = match.group(0).strip(" .,;:)(")
+                if value and not _ALLOWED_CONTACTS.search(value) and value not in found:
+                    found.append(value)
+    return found
+
+
+def auto_send_limit_reached(to_email):
+    """A reason to hold an automatic reply, or '' if it can go."""
+    conn = get_connection()
+    try:
+        to_recipient = conn.execute(
+            "SELECT COUNT(*) FROM submissions WHERE LOWER(COALESCE(sent_to_email, '')) = LOWER(?) "
+            "AND response_status = 'sent' AND datetime(sent_at) >= datetime('now', '-1 day')",
+            (to_email or "",),
+        ).fetchone()[0]
+        last_hour = conn.execute(
+            "SELECT COUNT(*) FROM submissions WHERE response_status = 'sent' "
+            "AND datetime(sent_at) >= datetime('now', '-1 hour')"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    if to_recipient >= AUTO_SEND_PER_RECIPIENT_PER_DAY:
+        return f"Held for review: this address has already had {to_recipient} replies in the last day."
+    if last_hour >= AUTO_SEND_PER_HOUR:
+        return "Held for review: the hourly limit on automatic replies has been reached."
+    return ""
 
 
 def mark_sent(submission_id, sent_to_email):
@@ -1341,6 +1406,14 @@ def add_security_headers(response):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    # Blocks framing, plugins, <base> tricks and forms posting to other sites.
+    # Inline styles and scripts in the dashboard templates still work.
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
+    )
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     return response
 
 
@@ -1353,7 +1426,7 @@ LOGIN_LOCKOUT_SECONDS = 15 * 60
 @app.route("/login", methods=["GET", "POST"])
 def login():
     error = None
-    client = request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[0].strip()
+    client = _client_address()
 
     if not ADMIN_PASSWORD:
         error = "Login is disabled because ADMIN_PASSWORD is not set on the server."
@@ -1370,6 +1443,7 @@ def login():
             with _failed_logins_lock:
                 _failed_logins.pop(client, None)
             session.clear()
+            session.permanent = True  # expires after SESSION_HOURS
             session["logged_in"] = True
             get_csrf_token()
             next_path = request.args.get("next") or ""
@@ -1502,7 +1576,23 @@ EMAIL_PATTERN = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
 
 
 def _client_address():
-    return request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[0].strip()
+    """The visitor's real address, for rate limits and the login lockout.
+
+    The first entry of X-Forwarded-For is whatever the visitor's browser sent,
+    so anyone could put a new fake address there on every request and dodge
+    the limits. Render sits behind Cloudflare, which sets CF-Connecting-IP
+    (and True-Client-IP) itself and overwrites any value the visitor sent, so
+    those come first. Failing that, the last X-Forwarded-For entry is the one
+    added by the nearest proxy, not by the visitor.
+    """
+    for header in ("CF-Connecting-IP", "True-Client-IP"):
+        value = (request.headers.get(header) or "").strip()
+        if value:
+            return value
+    forwarded = [p.strip() for p in (request.headers.get("X-Forwarded-For") or "").split(",") if p.strip()]
+    if forwarded:
+        return forwarded[-1]
+    return request.remote_addr or ""
 
 
 def _intake_allowed(client):

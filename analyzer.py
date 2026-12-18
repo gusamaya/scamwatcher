@@ -61,7 +61,7 @@ def detect_lookalike_brand(display_name, sender_domain, url_domains):
     return ""
 
 try:
-    from PyPDF2 import PdfReader
+    from pypdf import PdfReader
 except Exception:
     PdfReader = None
 
