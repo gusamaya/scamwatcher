@@ -577,6 +577,7 @@ EMAIL_LOGO_URL = os.getenv("SCAMWATCHER_LOGO_URL", "").strip() or "https://scamw
 
 # How to confirm a message yourself. Shown in every reply, whatever the verdict.
 CONFIRM_STEPS = [
+    ("From someone you've never dealt with", "You don't need to act on it. Don't call numbers or open links in it, however genuine it looks."),
     ("About an account (bank, myGov, telco, tolls)", "Open the official app, or type the website address yourself, and sign in there. Don't use links or numbers from the message."),
     ("About an order or delivery", "Check the order in the store's own app or website, or track it in the Australia Post or courier app."),
     ("An invoice or changed bank details", "Call the supplier on a phone number you already have before you pay anything."),
@@ -616,7 +617,7 @@ def unsafe_promise_phrases(submission):
 # The checks we recommend when we found no obvious signs. The reviewer's own,
 # message-specific checks come first; these fill any gaps up to three.
 LOW_RISK_DEFAULT_CHECKS = [
-    "Were you expecting this message? If not, you don't need to act on it.",
+    "Do you have any connection with the sender, and were you expecting this message? If not, you don't need to act on it.",
     "Confirm the details by opening the official app or typing the website address yourself, not through links in the message.",
     "If it asks you to do anything, such as pay, sign in or call, contact the organisation on a number you already have first.",
 ]
