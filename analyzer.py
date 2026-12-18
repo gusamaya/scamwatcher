@@ -1680,7 +1680,7 @@ def analyze_email(submission):
         should_reply = 1
     else:
         risk_rating = "Low Risk"
-        recommended_action = "We didn't find any warning signs, but scams change all the time and can look exactly like the real thing. Before you act, confirm it yourself using the official app or website, or a phone number you already have."
+        recommended_action = "Check the details by opening the official app or typing the website address yourself, not through links in the message. If it asks you to do anything, contact the organisation on a number you already have first."
         should_reply = 1
 
     # Start from suspicion: people send us what worries them. Any caution from

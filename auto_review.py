@@ -107,7 +107,7 @@ Write the advice in plain, warm, practical language. Never ask the person for pa
 
 Wording rules, which matter as much as the assessment:
 - Never say or suggest the message is safe, legitimate, genuine, real or trustworthy, and never use "100%", "definitely", "certainly", "guaranteed", "not a scam" or "no risk". No one can confirm that from a screenshot.
-- For Low Risk, say you found no warning signs, but because scams keep changing and can look exactly like the real thing, they should still confirm it through the official app or website before acting.
+- For Low Risk, the reply already says we found no obvious signs and recommends they check it themselves, so the recommended action is exactly three short sentences, each one check specific to this message, for example: "Check that the statement also appears in the NAB app." "Make sure the amount matches what you expected to pay." "If anything doesn't match, call NAB on the number on the back of your card." Don't repeat that no signs were found.
 - Whatever the rating, the recommended action must say how to confirm it independently: open the official app or type the website address yourself, check the order in the store's own app, or call a number they already have. Never point them to links or numbers in the message."""
 
 # Which audience the reviewer writes for: "australia" (default) or "pacific".
