@@ -359,6 +359,61 @@ def brand_claimed_by_display_name(display_name):
     return ""
 
 
+# Words that mark a name as an organisation's rather than a person's
+# ("Latitude Credit Cards", "Acme Financial Services", "Coastline Energy").
+ORG_WORDS = {
+    "bank", "banking", "credit", "card", "cards", "financial", "finance", "insurance",
+    "energy", "telecom", "mobile", "rewards", "mastercard", "visa", "payments", "billing",
+    "security", "alerts", "government", "council", "post", "postal", "delivery", "express",
+    "logistics", "tolls", "toll", "limited", "ltd", "pty", "group", "services", "airlines",
+    "airways", "superannuation", "super", "wealth", "lending", "loans", "loan", "money",
+    "store", "shop", "retail", "health", "medical", "fund", "member", "members",
+}
+_ORG_GENERIC = ORG_WORDS | FILLER_WORDS | {
+    "my", "your", "our", "global", "platinum", "gold", "premium", "plus", "online", "digital",
+    "customer", "customers", "notice", "notices", "team", "from", "for", "with", "inc", "co",
+    "regards", "kind", "thanks", "thank", "you", "warm", "best", "sincerely",
+}
+_SIGNOFF_RE = re.compile(
+    r"(?:regards|thanks|thank you|sincerely|cheers)[,.!]?\s*\n+\s*(?:the\s+)?([A-Z][\w&'’.\-]+(?:[ \t]+[A-Z][\w&'’.\-]+){0,4})"
+)
+
+
+def organisation_claimed(display_name, body=""):
+    """(name, distinctive words) of the organisation an email presents itself
+    as, from its display name or sign-off, when that isn't a listed brand.
+
+    "Latitude Credit Cards" -> ("Latitude Credit Cards", ["latitude"]).
+    Person names ("Pat Smith") and plain words don't count."""
+    candidates = [display_name or ""]
+    match = _SIGNOFF_RE.search(body or "")
+    if match:
+        candidates.append(match.group(1))
+    for name in candidates:
+        words = re.findall(r"[a-z0-9]+", _lower(name))
+        if not words or not any(w in ORG_WORDS for w in words):
+            continue
+        distinctive = [w for w in words if w not in _ORG_GENERIC and len(w) >= 3 and not w.isdigit()]
+        if distinctive:
+            return name.strip(), distinctive
+    return "", []
+
+
+def domain_belongs_to(domain, words):
+    """True if a domain plausibly belongs to an organisation with these words
+    in its name (latitudefinancial.com.au for "Latitude")."""
+    label = domain_label(registrable_domain(domain or ""))
+    if not label:
+        return False
+    label = label.replace("-", "")
+    for word in words:
+        if len(word) >= 4 and (word in label or (len(label) >= 4 and label in word)):
+            return True
+        if len(word) == 3 and label.startswith(word):
+            return True
+    return False
+
+
 def brands_mentioned(text):
     lowered = " " + re.sub(r"\s+", " ", _lower(text)) + " "
     found = []
@@ -464,6 +519,22 @@ def check_sender(from_header, reply_to="", auth_results=None, submission_type=""
         details.append(f'Uses a free email account ({domain}) with a business-style name ("{display}").')
         levels.append("caution")
 
+    # An organisation that isn't on our brand list ("Latitude Credit Cards")
+    # sending from a domain with nothing to do with its name. A caution on its
+    # own (some companies send from a parent company's domain); run_review
+    # makes it a fail when the email also asks for a sign-in, payment or details.
+    claimed_org, org_words = ("", [])
+    if not claimed_brand and domain not in FREE_EMAIL_PROVIDERS:
+        claimed_org, org_words = organisation_claimed(display, body_text)
+        if claimed_org and not domain_belongs_to(domain, org_words):
+            details.append(
+                f'Presents itself as "{claimed_org}", but the email came from {domain}, '
+                f"which doesn't appear to belong to that organisation."
+            )
+            levels.append("caution")
+        elif claimed_org:
+            claimed_org, org_words = ("", [])  # matches its own domain: nothing to flag
+
     # Suspicious TLD / sender format
     if tld_of(domain) in SUSPICIOUS_TLDS:
         details.append(f'The domain ends in ".{tld_of(domain)}", an ending heavily used by scam sites.')
@@ -520,10 +591,14 @@ def check_sender(from_header, reply_to="", auth_results=None, submission_type=""
     else:
         headline = "No problems found with the sender's address."
 
+    if status == "caution" and claimed_org and len(levels) == 1:
+        headline = f'The sender\'s address doesn\'t match the name "{claimed_org}".'
+
     return {
         "key": "sender", "title": "Sender & domain", "status": status,
         "headline": headline, "details": _dedupe(details),
         "claimed_brand": claimed_brand, "sender_domain": domain,
+        "claimed_org": claimed_org, "org_words": org_words,
     }
 
 
@@ -672,8 +747,11 @@ def collect_links(body, html_links=None):
     return links
 
 
-def check_links(body, html_links=None, sender_domain="", claimed_brand="", content_signals=None):
+def check_links(body, html_links=None, sender_domain="", claimed_brand="", content_signals=None,
+                claimed_org="", org_words=None):
     links = collect_links(body, html_links)
+    org_words = org_words or []
+    risky_ask = bool(set(content_signals or []) & {"credentials", "payment", "sensitive", "bank_change"})
     content_signals = set(content_signals or [])
     details = []
     levels = []
@@ -720,6 +798,13 @@ def check_links(body, html_links=None, sender_domain="", claimed_brand="", conte
                 pass
             else:
                 problems.append(("caution", f"The email claims to be from {claimed_brand}, but this link goes to {host}."))
+        elif claimed_org and not domain_belongs_to(host, org_words) and host not in URL_SHORTENERS \
+                and not (reg in TRACKING_DOMAINS or any(host.endswith("." + t) for t in TRACKING_DOMAINS)):
+            problems.append((
+                "fail" if risky_ask else "caution",
+                f'The email presents itself as "{claimed_org}", but this link goes to {host}, '
+                f"which doesn't appear to be that organisation's website.",
+            ))
 
         # Visible link text shows one website but the link goes to another.
         is_tracker = reg in TRACKING_DOMAINS or any(host.endswith("." + t) for t in TRACKING_DOMAINS)
@@ -1063,9 +1148,33 @@ def run_review(from_header, subject, body, reply_to="", html_links=None, auth_re
                           submission_type=submission_type, body_text=body)
     content = check_content(subject, body, attachment_text)
     links = check_links(body, html_links, sender_domain=sender.get("sender_domain", ""),
-                        claimed_brand=sender.get("claimed_brand", ""), content_signals=content.get("signals"))
+                        claimed_brand=sender.get("claimed_brand", ""), content_signals=content.get("signals"),
+                        claimed_org=sender.get("claimed_org", ""), org_words=sender.get("org_words"))
+
+    # Posing as an organisation from an unrelated domain AND asking you to
+    # sign in, pay or give details is impersonation, not just a mismatch.
+    if sender.get("claimed_org") and sender["status"] == "caution" and \
+            set(content.get("signals") or []) & {"credentials", "payment", "sensitive", "bank_change"}:
+        sender = dict(sender, status="fail", headline="The sender is not who they claim to be.")
     known = check_known_scams(subject, body, attachment_text, sender_check=sender, links_check=links,
                               sender_domain=sender.get("sender_domain", ""), link_domains=links.get("domains"))
+
+    # No specific campaign matched, but the shape is a classic phishing one:
+    # a sign-in/unlock/verify request plus a sender or links that fail.
+    signals = set(content.get("signals") or [])
+    if known.get("status") == "pass" and "credentials" in signals and \
+            (sender["status"] == "fail" or links["status"] == "fail"):
+        who = sender.get("claimed_brand") or sender.get("claimed_org") or ""
+        known = dict(
+            known, status="fail",
+            headline="Matches a common phishing pattern: a warning about your account with a link to sign in, verify or unlock it.",
+            details=[
+                (f'It poses as {who} but comes from somewhere else, ' if who else "It comes from an unverified sender, ")
+                + "and asks you to act through its own link. Genuine organisations ask you to open their app or type their website address yourself.",
+            ] + [d for d in (known.get("details") or []) if "does not match" not in d.lower()],
+            scam_type=known.get("scam_type") or "Phishing (fake sign-in or account unlock)",
+            scam_category=known.get("scam_category") or "Account phishing",
+        )
 
     checks = [sender, content, links, known]
     statuses = {c["key"]: c["status"] for c in checks}
@@ -1100,6 +1209,8 @@ def run_review(from_header, subject, body, reply_to="", html_links=None, auth_re
             scam_type, scam_category = "Phishing (fake sign-in or details request)", "Account phishing"
         elif sender.get("claimed_brand") and statuses["sender"] == "fail":
             scam_type, scam_category = f"{sender['claimed_brand']} impersonation", "Impersonation"
+        elif sender.get("claimed_org") and statuses["sender"] == "fail":
+            scam_type, scam_category = f"{sender['claimed_org']} impersonation", "Impersonation"
         else:
             scam_type, scam_category = "Suspicious email (no specific campaign)", "Other"
 
