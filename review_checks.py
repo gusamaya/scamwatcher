@@ -170,6 +170,88 @@ MULTI_PART_SUFFIXES = {
     "tas.gov.au", "act.gov.au", "nt.gov.au",
 }
 
+# Genuine services that send emails on behalf of whoever has an account:
+# webinar and calendar invitations, forms, invoices, e-signature requests.
+# Scammers sign up for free and type their own website or phone number into
+# the name, event title or host fields, so the email really does come from
+# the service and passes sender and link checks. Keys are registrable domains.
+SENDING_SERVICES = {
+    "zoho.com": "Zoho", "zoho.in": "Zoho", "zoho.eu": "Zoho", "zoho.com.au": "Zoho",
+    "zohomeeting.com": "Zoho", "zohomeeting.in": "Zoho", "zohomeeting.eu": "Zoho",
+    "zohomeeting.com.au": "Zoho", "zohocorp.com": "Zoho",
+    "google.com": "Google", "paypal.com": "PayPal", "paypal.com.au": "PayPal",
+    "docusign.net": "DocuSign", "docusign.com": "DocuSign",
+    "eventbrite.com": "Eventbrite", "eventbrite.com.au": "Eventbrite",
+    "calendly.com": "Calendly", "zoom.us": "Zoom", "office.com": "Microsoft",
+    "sharepointonline.com": "Microsoft", "dropbox.com": "Dropbox", "dropboxmail.com": "Dropbox",
+    "intuit.com": "QuickBooks", "squareup.com": "Square", "xero.com": "Xero",
+    "icloud.com": "Apple iCloud", "webex.com": "Webex", "gotowebinar.com": "GoTo Webinar",
+}
+
+# A web address written as text ("grs0.blogspot.dk"), not a clickable link.
+HOST_TEXT_RE = re.compile(
+    r"(?<![\w@.\-/])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+    r"(?!(?:pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|zip|exe|txt|csv|html?|php|js|css|ics)\b)[a-z]{2,24})\b",
+    re.IGNORECASE,
+)
+PHONE_TEXT_RE = re.compile(r"(?<![\w.])(?:\+?\d[\d\s().-]{7,}\d)(?![\w])")
+GREETING_LINE_RE = re.compile(r"^[ \t>*]*(?:hi|hello|hey|dear|greetings|welcome)\b[ \t,:]*(.{1,120})$", re.IGNORECASE | re.MULTILINE)
+# Hosts on free blog and site builders, where anyone can publish a page.
+FREE_PAGE_LABELS = {"blogspot", "wordpress", "wixsite", "weebly", "github", "netlify", "vercel",
+                    "glitch", "firebaseapp", "000webhostapp", "telegra", "linktr", "carrd", "tilda"}
+
+
+def sending_service(domain):
+    """The service name if the sender is a genuine send-on-behalf service."""
+    return SENDING_SERVICES.get(registrable_domain(domain or ""), "")
+
+
+def hosts_in_text(text):
+    out = []
+    for match in HOST_TEXT_RE.finditer(text or ""):
+        host = match.group(1).lower().strip(".")
+        # Needs a real name part ("e.g" and "a.m" are not hosts).
+        if len(domain_label(host)) >= 2 and host not in out:
+            out.append(host)
+    return out
+
+
+def contacts_in_greeting(subject, body):
+    """Websites or phone numbers written where a greeting puts your name,
+    such as "Hi grs0.blogspot.dk Rickson"."""
+    found = []
+    for match in GREETING_LINE_RE.finditer(body or ""):
+        rest = match.group(1)
+        found += hosts_in_text(rest)
+        found += [p.strip() for p in PHONE_TEXT_RE.findall(rest)]
+    return list(dict.fromkeys(found))
+
+
+def planted_contacts(service_domain, subject, body):
+    """Websites or phone numbers that someone typed into a genuine service's
+    email: in the greeting, the subject, or a free blog/site page anywhere."""
+    own = registrable_domain(service_domain or "")
+    found = contacts_in_greeting(subject, body)
+    for host in hosts_in_text(subject):
+        found.append(host)
+    for host in hosts_in_text(body):
+        label = domain_label(host)
+        first = host.split(".")[0]
+        if label in FREE_PAGE_LABELS or first in FREE_PAGE_LABELS or any(
+                f".{l}." in f".{host}." for l in FREE_PAGE_LABELS) or tld_of(host) in SUSPICIOUS_TLDS:
+            found.append(host)
+    found += [p.strip() for p in PHONE_TEXT_RE.findall(subject or "")]
+    service = SENDING_SERVICES.get(own, "")
+    keep = []
+    for value in dict.fromkeys(found):
+        rd = registrable_domain(value) if not value[:1].isdigit() and not value.startswith("+") else ""
+        # The service's own addresses are expected.
+        if rd and (rd == own or SENDING_SERVICES.get(rd) == service):
+            continue
+        keep.append(value)
+    return keep
+
+
 HOMOGLYPHS = str.maketrans({"0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "@": "a", "$": "s"})
 
 
@@ -689,6 +771,14 @@ def check_content(subject, body, attachment_text=""):
         if hits:
             found[key] = (level, description, hits[0])
 
+    # A website or phone number where the greeting should have your name is
+    # someone typing their own details into a form that sends emails.
+    greeting_contacts = contacts_in_greeting(subject, body)
+    if greeting_contacts:
+        found["planted_contact"] = ("fail", "Has a website address or phone number where your name should be",
+                                    greeting_contacts[0])
+        found.pop("generic_greeting", None)
+
     details = []
     levels = []
     for key, (level, description, example) in found.items():
@@ -710,7 +800,9 @@ def check_content(subject, body, attachment_text=""):
         details.append("The attachment itself contains a request for payment or details.")
 
     status = _status(levels)
-    if status == "fail":
+    if status == "fail" and "planted_contact" in found and not (requests and pressure):
+        headline = "The greeting has a website address or phone number where your name should be, a sign someone filled in a form to send this."
+    elif status == "fail":
         headline = "The email asks for something risky using common scam tactics."
     elif status == "caution":
         headline = "The email contains some wording often used in scams."
@@ -1174,6 +1266,32 @@ def run_review(from_header, subject, body, reply_to="", html_links=None, auth_re
             ] + [d for d in (known.get("details") or []) if "does not match" not in d.lower()],
             scam_type=known.get("scam_type") or "Phishing (fake sign-in or account unlock)",
             scam_category=known.get("scam_category") or "Account phishing",
+        )
+
+    # Spam sent through a genuine service (a Zoho webinar, a Google Calendar
+    # invite, a PayPal invoice): the service really sent it, so the sender and
+    # links pass, but someone typed their own website or number into it.
+    service = sending_service(sender.get("sender_domain", ""))
+    planted = planted_contacts(sender.get("sender_domain", ""), subject, body) if service else []
+    if service and sender["status"] == "pass":
+        sender = dict(sender, headline=(
+            f"Comes from a {service} address. Even a genuine {service} email only shows who delivered it, "
+            f"not who wrote it: anyone can open a free {service} account and send emails like this."))
+    if service and planted:
+        shown = ", ".join(planted[:2])
+        advice = (f"Scammers open free accounts on genuine services like {service}, so their message really comes "
+                  f"from {service}. Don't visit {shown}, and don't click, join or reply.")
+        sender = dict(sender, status="caution", headline=(
+            f"Comes from a {service} address, but someone who signed up to {service} wrote it."))
+        known = dict(
+            known, status="fail",
+            headline=f"Matches a common spam trick: a genuine {service} email with someone's own website or number typed into it ({shown}).",
+            details=[f"The email came through {service}, but it includes {shown}, which has nothing to do with {service}. "
+                     "Scammers type their website or number into the name, title or host fields of genuine services "
+                     "so the email gets past filters.", advice],
+            scam_type=f"Spam sent through {service}",
+            scam_category="Genuine service misused",
+            advice=advice,
         )
 
     checks = [sender, content, links, known]

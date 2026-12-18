@@ -686,7 +686,26 @@ def build_html_email(submission):
             "info": ("Info", "#1D4E89", "#EFF4FB"),
         }
         rows = ""
-        for check in submission.get("review_checks") or []:
+        table_checks = list(submission.get("review_checks") or [])
+        # When our reviewer rated it more serious than the automatic checks did
+        # (it spotted something they can't), show that too, so a column of
+        # "Passed" doesn't read as "nothing wrong".
+        review_meta = submission.get("auto_review")
+        if isinstance(review_meta, str):
+            try:
+                review_meta = json.loads(review_meta)
+            except Exception:
+                review_meta = {}
+        review_meta = review_meta if isinstance(review_meta, dict) else {}
+        order = {"Low Risk": 0, "Needs Attention": 1, "High Risk": 2}
+        ai_rating, rules_rating = review_meta.get("ai_rating"), review_meta.get("rules_rating")
+        if ai_rating in order and rules_rating in order and order[ai_rating] > order[rules_rating]:
+            table_checks.append({
+                "title": "Our reviewer",
+                "status": "fail" if ai_rating == "High Risk" else "caution",
+                "headline": "Found warning signs the automatic checks can't see. See \"Why we think this\" above.",
+            })
+        for check in table_checks:
             label, fg, bg = styles.get(check.get("status"), styles["info"])
             rows += f"""
                 <tr>
@@ -963,10 +982,23 @@ def can_auto_send_submission(submission, manual=False):
 _CONTACT_PATTERNS = [
     re.compile(r"https?://\S+", re.IGNORECASE),
     re.compile(r"\bwww\.\S+", re.IGNORECASE),
-    re.compile(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|info|io|co|app|xyz|top|site|online|link|au|nz|fj)\b(?:/\S*)?", re.IGNORECASE),
+    re.compile(r"(?<![\w@.-])(?:[a-z0-9-]+\.)+(?!(?:pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|zip|exe|txt|csv|html?|ics)\b)[a-z]{2,24}\b(?:/\S*)?", re.IGNORECASE),
     re.compile(r"(?<!\w)(?:\+?\d[\d\s().-]{7,}\d)(?!\w)"),
 ]
 _ALLOWED_CONTACTS = re.compile(r"(\.gov\.au\b|^1800\s?595\s?160$|^000$)", re.IGNORECASE)
+# "Don't visit grs0.blogspot.dk": naming the scam's own website or number in
+# order to warn against it is fine, as long as the address really is in the
+# message they sent us. Anything else still waits for a person.
+_WARNING_BEFORE = re.compile(
+    r"\b(?:don'?t|do not|never|avoid)\s+(?:visit|open|go to|call|ring|click|tap|type|use|reply to|contact|text)\b[^.!?]{0,60}$",
+    re.IGNORECASE,
+)
+
+
+def _in_original(value, submission):
+    original = " ".join(str(submission.get(k) or "") for k in ("body", "subject", "screenshot_text")).lower()
+    plain = re.sub(r"[\s().-]", "", value.lower())
+    return value.lower() in original or (plain.isdigit() and plain in re.sub(r"[\s().-]", "", original))
 
 
 def contact_details_in_reply(submission):
@@ -976,8 +1008,12 @@ def contact_details_in_reply(submission):
         for pattern in _CONTACT_PATTERNS:
             for match in pattern.finditer(text):
                 value = match.group(0).strip(" .,;:)(")
-                if value and not _ALLOWED_CONTACTS.search(value) and value not in found:
-                    found.append(value)
+                if not value or _ALLOWED_CONTACTS.search(value) or value in found:
+                    continue
+                before = re.split(r"(?<=[.!?])\s+", text[:match.start()])[-1]
+                if _WARNING_BEFORE.search(before) and _in_original(value, submission):
+                    continue
+                found.append(value)
     return found
 
 
@@ -986,7 +1022,9 @@ def contact_details_in_reply(submission):
 # "e.wu.com/abc" becomes "e.wu[.]com/abc" and "https://" becomes "hxxps://".
 # Email addresses and government (.gov.au) sites are left alone.
 _DEFANG_URL = re.compile(
-    r"(?<![\w@.-])((?:https?://)?(?:[a-z0-9-]+\.)+(?:com|net|org|info|io|co|app|xyz|top|site|online|link|shop|live|au|nz|fj|me|ly|cc|ru|cn|uk)\b(?:/[^\s<>\"')]*)?)",
+    # Any web address ending (.dk, .in, .store...), not just common ones, but not
+    # file names such as "invoice.pdf".
+    r"(?<![\w@.-])((?:https?://)?(?:[a-z0-9-]+\.)+(?!(?:pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|zip|exe|txt|csv|html?|ics)\b)[a-z]{2,24}\b(?:/[^\s<>\"')]*)?)",
     re.IGNORECASE,
 )
 
@@ -998,7 +1036,7 @@ def defang_links(text):
     def _fix(match):
         value = match.group(1)
         host = re.sub(r"^https?://", "", value, flags=re.IGNORECASE).split("/")[0]
-        if host.lower().endswith(".gov.au"):
+        if host.lower().endswith((".gov.au", "scamwatcher.com.au", "idcare.org")):
             return value
         value = re.sub(r"^http", "hxxp", value, flags=re.IGNORECASE)
         return value.replace(host, host[: host.rfind(".")] + "[.]" + host[host.rfind(".") + 1:], 1)
