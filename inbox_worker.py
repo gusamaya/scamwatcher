@@ -283,6 +283,7 @@ def _insert_submission_flexible(insert_submission, email_record, clean):
         "submitter_from_header": email_record["raw"].get("submitter_from_header"),
         "submission_type": email_record["raw"].get("submission_type"),
         "forward_method": email_record["raw"].get("forward_method"),
+        "submitter_verified": email_record["raw"].get("submitter_verified"),
         "risk_score": clean["risk_score"],
         "risk_rating": clean["risk_rating"],
         "summary": clean["summary"],

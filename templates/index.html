@@ -53,7 +53,7 @@
             {% set rating = (s.risk_rating or '')|lower %}
             {% set rk = 'manual' if status == 'manual' else ('high' if 'high' in rating else ('attn' if ('attention' in rating or 'medium' in rating) else 'low')) %}
             {% set score = s.risk_score if s.risk_score is not none else 0 %}
-            <tr{% if status == 'held' %} class="is-held" title="Sent directly to ScamWatcher, not forwarded by a person. The sender is likely the scammer, so no reply is sent."{% endif %} data-search="{{ ((s.subject or '') ~ ' ' ~ (s.from_header or '') ~ ' ' ~ (s.scam_type or '') ~ ' ' ~ (s.submitter_email or ''))|lower }}">
+            <tr{% if status == 'held' and s.submission_type == 'forwarded' %} class="is-held" title="Forwarded, but the sender's address couldn't be verified. Check it before replying."{% elif status == 'held' %} class="is-held" title="Sent directly to ScamWatcher, not forwarded by a person. The sender is likely the scammer, so no reply is sent."{% endif %} data-search="{{ ((s.subject or '') ~ ' ' ~ (s.from_header or '') ~ ' ' ~ (s.scam_type or '') ~ ' ' ~ (s.submitter_email or ''))|lower }}">
                 <td class="col-received">
                     <span data-utc="{{ s.received_at or '' }}" data-format="split">{{ s.received_at or '—' }}</span>
                 </td>
@@ -96,6 +96,9 @@
                     {% elif status == 'manual' %}
                         <span class="status status-manual">Write reply</span>
                         <span class="status-sub">Website form</span>
+                    {% elif status == 'held' and s.submission_type == 'forwarded' %}
+                        <span class="status status-held">Check sender</span>
+                        <span class="status-sub status-sub-held">Forward not verified</span>
                     {% elif status == 'held' %}
                         <span class="status status-held">Not replied</span>
                         <span class="status-sub status-sub-held">Sent directly · no reply</span>
