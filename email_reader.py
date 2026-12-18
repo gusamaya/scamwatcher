@@ -231,6 +231,43 @@ def extract_auth_results(message) -> Dict[str, str]:
     return results
 
 
+def _domain_of(address: str) -> str:
+    return (address or "").rpartition("@")[2].strip().strip(">").lower()
+
+
+def _aligned(domain: str, from_domain: str) -> bool:
+    return bool(domain) and bool(from_domain) and (
+        domain == from_domain or from_domain.endswith("." + domain) or domain.endswith("." + from_domain)
+    )
+
+
+def submitter_is_verified(message, from_address: str) -> bool:
+    """True if our mail server confirmed the person who sent us this email
+    really owns the From address, so a reply can go to them automatically.
+
+    Only the top Authentication-Results header counts: our own mail server
+    adds it on arrival, above anything already in the email, so a forger can
+    write fake "pass" results lower down but can't change this one. The email
+    passes if DMARC passed, or if SPF or DKIM passed for the From domain.
+    Anything else (no record, fail, softfail, a forged From) waits for a person.
+    """
+    headers = message.get_all("Authentication-Results") or []
+    if not headers:
+        return False
+    top = re.sub(r"\s+", " ", str(headers[0])).lower()
+    from_domain = _domain_of(from_address)
+
+    if re.search(r"\bdmarc=pass\b", top):
+        return True
+    spf = re.search(r"\bspf=pass\b[^;]*?smtp\.mailfrom=(?:[^\s;@]*@)?([a-z0-9.-]+)", top)
+    if spf and _aligned(spf.group(1), from_domain):
+        return True
+    for match in re.finditer(r"\bdkim=pass\b[^;]*?header\.(?:i|d)=(?:[^\s;@]*@)?([a-z0-9.-]+)", top):
+        if _aligned(match.group(1), from_domain):
+            return True
+    return False
+
+
 def decode_mime_header(value: str) -> str:
     if not value:
         return ""
@@ -558,6 +595,9 @@ def get_unread_emails() -> List[Dict]:
             submitter_name = sender_name
             submitter_email = sender_email
             submitter_from_header = raw_from
+            # Checked on the outer email (the person's own), before any
+            # forwarded or attached message replaces the headers we look at.
+            submitter_verified = submitter_is_verified(message, sender_email)
 
             if sender_name and sender_email:
                 sender = f"{sender_name} <{sender_email}>"
@@ -666,6 +706,7 @@ def get_unread_emails() -> List[Dict]:
                     "submitter_name": submitter_name,
                     "submitter_email": submitter_email,
                     "submitter_from_header": submitter_from_header,
+                    "submitter_verified": submitter_verified,
 
                     "sender": parsed_sender,
                     "from_header": parsed_from_header,

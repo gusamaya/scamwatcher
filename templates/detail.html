@@ -279,6 +279,13 @@
                 {% elif status == 'manual' %}
                     <button class="btn" type="button" disabled>Write the reply first</button>
                     <p class="helper">Save your assessment, check the preview, then send.</p>
+                {% elif status == 'held' and submission.submission_type == 'forwarded' %}
+                    <p class="callout">Forwarded by {{ submission.submitter_email or 'someone' }}, but our mail server couldn't confirm the email really came from that address (it failed or had no SPF, DKIM or DMARC check). A forged address could make us reply to the wrong person. Check it looks like a genuine forward before sending.</p>
+                    <input type="hidden" name="confirm_direct" value="yes">
+                    <button class="btn btn-warn" name="action" value="approve_send"
+                            onclick="return confirm('Send the reply to the address shown above?');">
+                        Send reply
+                    </button>
                 {% elif status == 'held' %}
                     <p class="callout">This email came straight to ScamWatcher, not from a person forwarding it. A reply would go to the original sender, who is likely the scammer.</p>
                     <input type="hidden" name="confirm_direct" value="yes">

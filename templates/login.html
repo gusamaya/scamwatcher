@@ -46,6 +46,12 @@
                 <label for="password">Password</label>
                 <input id="password" name="password" type="password" autocomplete="current-password" required>
             </div>
+            {% if totp_required %}
+            <div class="field">
+                <label for="code">Code from your authenticator app</label>
+                <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code" required>
+            </div>
+            {% endif %}
             <button class="btn" type="submit"{% if not admin_password_set %} disabled{% endif %}>Sign in</button>
         </form>
     </main>

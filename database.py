@@ -218,6 +218,7 @@ def insert_submission(
     channel=None,
     screenshot_files=None,
     needs_manual_review=False,
+    submitter_verified=None,
     **kwargs,
 ):
     if (not from_header) and kwargs.get("sender"):
@@ -234,7 +235,13 @@ def insert_submission(
     # the "sender" is usually the scammer, so we must never reply automatically.
     # Website-form screenshots can't be read by the rule-based checks, so they
     # wait in manual review until the automatic review or a person writes the reply.
+    # A forwarded email whose sender our mail server couldn't verify (SPF, DKIM
+    # or DMARC) is held too: its From address could be forged to send our
+    # reply to someone else. submitter_verified is None for website-form
+    # submissions and older callers, which this doesn't apply to.
     if submission_type == "direct":
+        response_status = "held"
+    elif submission_type == "forwarded" and submitter_verified is False:
         response_status = "held"
     elif needs_manual_review:
         response_status = "manual"

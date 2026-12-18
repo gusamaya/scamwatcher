@@ -48,6 +48,17 @@ Then open `http://127.0.0.1:5000` and sign in. In production run `gunicorn app:a
 | `MAX_SEND_ATTEMPTS` | No | How many times a failed reply is retried automatically (default `3`). |
 | `SESSION_COOKIE_SECURE` | No | `true` by default (login cookie only sent over HTTPS). Set `false` only for local testing over plain HTTP if sign-in will not stick. |
 | `DB_PATH` | No | SQLite database location (default `/var/data/scamwatcher.db`). |
+| `ADMIN_TOTP_SECRET` | Recommended | Turns on two-step sign-in: the login also asks for the 6-digit code from an authenticator app. Generate a secret with `python -c "import base64,secrets; print(base64.b32encode(secrets.token_bytes(20)).decode())"`, add it to the app as a time-based key, then set it here. |
+| `AUDIT_BCC_EMAIL` | No | Address that gets a copy of every reply. Empty means no copies. Kept here rather than in the code because the code is public. |
+| `AUTO_SEND_PER_RECIPIENT_PER_DAY` | No | Most automatic replies one address can get in a day (default `3`); more wait for a person. |
+| `AUTO_SEND_PER_HOUR` | No | Most automatic replies in any hour (default `60`); more wait for a person. |
+| `SESSION_HOURS` | No | Hours before a dashboard sign-in expires (default `12`). |
+
+## Safeguards on automatic replies
+- A reply that mentions a link, website or phone number waits for a person (government sites and the IDCARE helpline are allowed), so text planted in a screenshot can't get a scam link into our email.
+- A forwarded email is only answered automatically if our mail server verified the sender's address (DMARC, or SPF or DKIM for the From domain). Otherwise it's held as "Check sender", so a forged From can't send our reply to someone else.
+- Per-address and hourly limits above.
+- Rate limits and the login lockout use the visitor's real address (Cloudflare's CF-Connecting-IP), not the first X-Forwarded-For entry, which visitors can fake.
 
 ## Suggested next steps
 1. connect `check@scamwatcher.com.au` to an email forwarding service

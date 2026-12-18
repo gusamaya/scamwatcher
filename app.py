@@ -1380,6 +1380,48 @@ def _credentials_valid(username, password):
     return user_ok and pass_ok
 
 
+# Two-step sign-in. Set ADMIN_TOTP_SECRET (a base32 secret, the kind an
+# authenticator app such as Google or Microsoft Authenticator scans) and the
+# login also asks for the app's 6-digit code. Leave it unset to sign in with
+# the password alone.
+ADMIN_TOTP_SECRET = re.sub(r"[\s=]", "", os.getenv("ADMIN_TOTP_SECRET", "")).upper()
+_totp_last_step = {"value": -1}
+_totp_lock = threading.Lock()
+
+
+def _totp_code(secret_bytes, step):
+    import base64 as _b64
+    import hashlib as _hl
+    import struct as _st
+    digest = hmac.new(secret_bytes, _st.pack(">Q", step), _hl.sha1).digest()
+    offset = digest[-1] & 0x0F
+    number = (_st.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF) % 1_000_000
+    return f"{number:06d}"
+
+
+def _totp_valid(code):
+    """Check a 6-digit authenticator code (RFC 6238, 30-second steps, one step
+    of clock drift either way). Each code works once."""
+    import base64 as _b64
+    code = re.sub(r"\D", "", code or "")
+    if not ADMIN_TOTP_SECRET or len(code) != 6:
+        return False
+    try:
+        secret = _b64.b32decode(ADMIN_TOTP_SECRET + "=" * (-len(ADMIN_TOTP_SECRET) % 8))
+    except Exception:
+        print("[Security] ADMIN_TOTP_SECRET is not valid base32.", flush=True)
+        return False
+    current = int(time.time()) // 30
+    for step in (current - 1, current, current + 1):
+        if hmac.compare_digest(_totp_code(secret, step), code):
+            with _totp_lock:
+                if step <= _totp_last_step["value"]:
+                    return False  # already used
+                _totp_last_step["value"] = step
+            return True
+    return False
+
+
 @app.before_request
 def require_login_and_csrf():
     # Start the inbox/send workers on the first request of any kind, including
@@ -1439,7 +1481,9 @@ def login():
 
         if count >= MAX_LOGIN_FAILURES:
             error = "Too many failed attempts. Please wait 15 minutes and try again."
-        elif _credentials_valid(request.form.get("username"), request.form.get("password")):
+        elif _credentials_valid(request.form.get("username"), request.form.get("password")) and (
+            not ADMIN_TOTP_SECRET or _totp_valid(request.form.get("code"))
+        ):
             with _failed_logins_lock:
                 _failed_logins.pop(client, None)
             session.clear()
@@ -1453,9 +1497,15 @@ def login():
         else:
             with _failed_logins_lock:
                 _failed_logins[client] = (count + 1, first)
-            error = "Incorrect username or password."
+            error = ("Incorrect username, password or code." if ADMIN_TOTP_SECRET
+                     else "Incorrect username or password.")
 
-    return render_template("login.html", error=error, admin_password_set=bool(ADMIN_PASSWORD))
+    return render_template(
+        "login.html",
+        error=error,
+        admin_password_set=bool(ADMIN_PASSWORD),
+        totp_required=bool(ADMIN_TOTP_SECRET),
+    )
 
 
 @app.route("/logout")
