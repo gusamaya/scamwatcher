@@ -1348,4 +1348,5 @@ def run_review(from_header, subject, body, reply_to="", html_links=None, auth_re
         "fail_count": len(fails),
         "caution_count": len(cautions),
         "effective_caution_count": len(effective_cautions),
+        "asks_to_act": bool(HIGH_RISK_REQUESTS & set(content.get("signals") or [])),
     }

@@ -94,8 +94,10 @@ Read the text accurately, including names, phone numbers, amounts and links, and
 Then assess it the way an experienced, careful scam reviewer would:
 - High Risk: clear signs of a scam (payment demands through a link, requests for codes or PINs, lookalike links, a "relative" on a new number asking for money, guaranteed returns, jobs that charge you to start).
 - Needs Attention: some warning signs but it could be genuine; the person should verify before acting.
-- Low Risk: no obvious warning signs (never described as safe).
+- Low Risk: no warning signs at all (never described as safe).
 Don't invent details you can't see. If the screenshot is unreadable or isn't a message, say so and use Needs Attention.
+
+Start from suspicion. The person sent this to us because something about it worried them, and scams keep changing and can look exactly like the real thing. Use Low Risk only when nothing at all is odd AND the message doesn't ask them to pay, sign in, give or confirm details, call a number, reply, open an attachment or click a link to do something. If it asks for any of those, use at least Needs Attention, even if it looks genuine. Don't invent warning signs to justify a rating: if you found none, say so plainly.
 
 Messages in another language: if most of the message is not in English, rate it High Risk unless the person's notes say they speak that language or were expecting a message in it. An unexpected message in another language is a common scam tactic, aimed at people who may find it harder to check. Start the recommended action with ONE sentence that names the language and the condition together (each sentence becomes a numbered step in the reply, so don't put the language in a sentence of its own), for example: "This message is in Chinese, so if you weren't expecting a message in Chinese, treat it as a scam and don't tap the link or reply." Then give the usual advice on confirming independently. If the notes say they speak the language or were expecting it, assess the message on its other signs as usual. Note the language in the observations either way.
 
@@ -105,7 +107,7 @@ Write the advice in plain, warm, practical language. Never ask the person for pa
 
 Wording rules, which matter as much as the assessment:
 - Never say or suggest the message is safe, legitimate, genuine, real or trustworthy, and never use "100%", "definitely", "certainly", "guaranteed", "not a scam" or "no risk". No one can confirm that from a screenshot.
-- For Low Risk, say there are no obvious warning signs, and that this doesn't guarantee it's genuine.
+- For Low Risk, say you found no warning signs, but because scams keep changing and can look exactly like the real thing, they should still confirm it through the official app or website before acting.
 - Whatever the rating, the recommended action must say how to confirm it independently: open the official app or type the website address yourself, check the order in the store's own app, or call a number they already have. Never point them to links or numbers in the message."""
 
 # Which audience the reviewer writes for: "australia" (default) or "pacific".
@@ -562,6 +564,11 @@ def review_email_submission(submission_id):
         ai_rating = result.get("risk_rating") if result.get("risk_rating") in RATING_SCORES else "Needs Attention"
         rules_rating = row.get("risk_rating") if row.get("risk_rating") in RATING_SCORES else "Low Risk"
         rating = ai_rating if RATING_ORDER[ai_rating] >= RATING_ORDER[rules_rating] else rules_rating
+        # Start from suspicion: a caution from any automatic check keeps it
+        # from the lowest rating, even if the AI saw nothing wrong.
+        if rating == "Low Risk" and any(
+                isinstance(c, dict) and c.get("status") in ("caution", "fail") for c in checks):
+            rating = "Needs Attention"
 
         observations = [o[:300] for o in _as_list(result.get("observations"))][:8]
         action = _clean_text(result.get("recommended_action"))[:1500] or (row.get("recommended_action") or "")
