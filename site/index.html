@@ -830,5 +830,17 @@
   if(window.history&&history.replaceState){history.replaceState(null,'',window.location.pathname+window.location.hash);}
 })();
 </script>
+<script>
+/* Stop repeat clicks: once a form is really sending, the button says so and can't be pressed again. */
+document.querySelectorAll('form.check-form').forEach(function (form) {
+  form.addEventListener('submit', function (e) {
+    setTimeout(function () {
+      if (e.defaultPrevented) return;
+      var btn = form.querySelector('button[type="submit"]');
+      if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = 'Sending…'; }
+    }, 0);
+  });
+});
+</script>
 </body>
 </html>
