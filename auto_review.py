@@ -522,7 +522,35 @@ def call_claude_email(row, checks):
         "Record your review by calling the record_review tool. "
         "If you can't call it, reply with only a JSON object using the same fields.",
     ]
-    return _post([{"type": "text", "text": "\n".join(parts)}])
+    images = _email_images(row)
+    if images:
+        parts[-2:-2] = [
+            f"The email also contains {len(images)} picture(s), shown after this text. They are part of the "
+            "message: read any text in them (a notice, letter, invoice or bank details sent as an image) and "
+            "assess it together with the email text. The automatic checks above could not read the pictures.",
+            "",
+        ]
+    content = [{"type": "text", "text": "\n".join(parts)}]
+    for media_type, data in images:
+        content.append({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}})
+    return _post(content)
+
+
+def _email_images(row):
+    """The pictures saved from a forwarded email, ready to send to Claude."""
+    try:
+        names = json.loads(row.get("screenshot_files") or "[]")
+    except Exception:
+        names = []
+    images = []
+    for name in (names if isinstance(names, list) else [])[:MAX_IMAGES]:
+        path = uploads.file_path(str(name))
+        if not path or not os.path.exists(path):
+            continue
+        prepared = _prepare_image(path)
+        if prepared:
+            images.append(prepared)
+    return images
 
 
 def review_email_submission(submission_id):
@@ -575,6 +603,12 @@ def review_email_submission(submission_id):
         if not action:
             action = "Don't act on this message until you have checked it through an official contact you already trust."
         translation = _clean_text(result.get("english_translation"))
+        read_text = f"English translation:\n{translation}" if translation else None
+        if (row.get("screenshot_files") or "[]") != "[]":
+            # Text the AI read from the email's pictures: shown in the
+            # dashboard, and lets replies name contacts from the picture.
+            transcript = _clean_text(result.get("transcript"))
+            read_text = "\n\n".join(t for t in [f"Text read from the pictures:\n{transcript}" if transcript else "", read_text or ""] if t) or None
         meta = {
             "source": "email",
             "ai_rating": ai_rating,
@@ -613,7 +647,7 @@ def review_email_submission(submission_id):
                 action, action, action,
                 json.dumps(observations), len(observations),
                 meta["confidence"],
-                (f"English translation:\n{translation}" if translation else None),
+                read_text,
                 _clean_text(result.get("organisation"))[:80] or None,
                 json.dumps(meta), submission_id,
             ),

@@ -109,7 +109,7 @@
         </section>
         {% endif %}
 
-        {% if (s.screenshot_text or ar) and not (ar and ar.source == 'email') %}
+        {% if s.screenshot_text or (ar and ar.source != 'email') %}
         <section class="section" aria-labelledby="read-title">
             <h2 class="section-title" id="read-title">Text read from the screenshot</h2>
             <div class="panel read-panel">

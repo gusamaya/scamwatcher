@@ -505,6 +505,21 @@ def extract_attachments(message) -> Tuple[bool, List[str], List[Dict], str]:
 
         is_attachment = "attachment" in content_disposition or bool(filename)
         if not is_attachment:
+            # A picture placed in the body of the email (common for notices
+            # and scam "letters" sent as one big image). Kept for the AI review
+            # to read, but not counted as an attachment.
+            if (part.get_content_type() or "").lower().startswith("image/"):
+                try:
+                    data = part.get_payload(decode=True)
+                except Exception:
+                    data = None
+                if data:
+                    attachments.append({
+                        "filename": "",
+                        "content_type": part.get_content_type().lower(),
+                        "content_base64": base64.b64encode(data).decode("utf-8"),
+                        "inline": True,
+                    })
             continue
 
         has_attachments = True
