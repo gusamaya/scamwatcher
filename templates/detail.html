@@ -71,7 +71,14 @@
                     <div class="meter-scale" aria-hidden="true"><span>Low</span><span>Attention</span><span>High</span></div>
                 </div>
             </div>
-            {% if ar %}
+            {% if ar and ar.source == 'email' %}
+            <p class="callout auto-note">
+                <strong>Draft written by the automatic review.</strong>
+                Claude assessed the email using our technical checks below as facts.
+                {% if ar.ai_rating and ar.rules_rating and ar.ai_rating != s.risk_rating %}Claude rated it {{ ar.ai_rating }}; the rating was raised to {{ s.risk_rating }} because the technical checks found {{ ar.rules_rating|lower }} signs.{% endif %}
+                {% if s.submission_type == 'forwarded' and (s.response_status or 'draft') == 'draft' %}This reply is sent automatically.{% endif %}
+            </p>
+            {% elif ar %}
             <p class="callout auto-note">
                 <strong>Draft written by the automatic review.</strong>
                 Claude read the screenshot{% if ar.confidence %} (confidence: {{ ar.confidence|lower }}){% endif %}.{% if auto_send_screenshots and (ar.confidence or '')|lower == 'high' and ar.readable != false and s.created_at and s.created_at >= screenshot_auto_send_after %} High confidence: this reply is sent automatically.{% else %} Check the screenshot and the text it read before you send.{% endif %}
@@ -102,7 +109,7 @@
         </section>
         {% endif %}
 
-        {% if s.screenshot_text or ar %}
+        {% if (s.screenshot_text or ar) and not (ar and ar.source == 'email') %}
         <section class="section" aria-labelledby="read-title">
             <h2 class="section-title" id="read-title">Text read from the screenshot</h2>
             <div class="panel read-panel">
