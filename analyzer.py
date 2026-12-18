@@ -1680,8 +1680,17 @@ def analyze_email(submission):
         should_reply = 1
     else:
         risk_rating = "Low Risk"
-        recommended_action = "We didn't find obvious warning signs, but that doesn't guarantee it's genuine. Before you act, confirm it yourself using the official app or website, or a phone number you already have."
+        recommended_action = "Check the details by opening the official app or typing the website address yourself, not through links in the message. If it asks you to do anything, contact the organisation on a number you already have first."
         should_reply = 1
+
+    # Start from suspicion: people send us what worries them. Any caution from
+    # the checks, or any request to act (pay, sign in, give details, call),
+    # keeps it from the lowest rating.
+    if risk_rating == "Low Risk" and review.get("checks") and (
+            review.get("caution_count", 0) > 0 or review.get("asks_to_act")):
+        risk_rating = "Needs Attention"
+        risk_score = max(risk_score, 40)
+        recommended_action = "Don't act on it until you've confirmed it yourself, using the official app or website, or a phone number you already have."
 
     # Final safeguard: strong attachment scenarios cannot be Low Risk
     if risk_rating == "Low Risk" and strong_attachment_risk:

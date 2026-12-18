@@ -563,7 +563,9 @@ EMAIL_VERDICTS = {
     "high": ("High risk", "This looks like a scam.", "#B42318", "#FEF3F2", "#FECDCA"),
     "attention": ("Be cautious", "Some details could point to a scam. Don't act on it until you've confirmed it yourself.", "#B54708", "#FFFAEB", "#FEDF89"),
     # Never "safe": we can't confirm any message is genuine. Neutral blue, not green.
-    "low": ("No obvious warning signs", "We didn't find the usual signs of a scam. That doesn't guarantee it's genuine, so confirm it yourself before you act.", "#1D4E89", "#EFF4FB", "#C9D7EA"),
+    # People send us a message because something about it worried them, so even
+    # with no warning signs we lean towards checking, and say why.
+    "low": ("No obvious warning signs", "We didn't find any obvious signs of a scam, but scams change all the time and some look exactly like the real thing. We recommend you check these yourself before you act.", "#1D4E89", "#EFF4FB", "#C9D7EA"),
 }
 EMAIL_LOGO_URL = os.getenv("SCAMWATCHER_LOGO_URL", "").strip() or "https://scamwatcher.onrender.com/static/logo.png"
 
@@ -606,6 +608,25 @@ def unsafe_promise_phrases(submission):
     return hits
 
 
+# The checks we recommend when we found no obvious signs. The reviewer's own,
+# message-specific checks come first; these fill any gaps up to three.
+LOW_RISK_DEFAULT_CHECKS = [
+    "Were you expecting this message? If not, you don't need to act on it.",
+    "Confirm the details by opening the official app or typing the website address yourself, not through links in the message.",
+    "If it asks you to do anything, such as pay, sign in or call, contact the organisation on a number you already have first.",
+]
+
+
+def low_risk_checks(steps):
+    generic = re.compile(r"(didn'?t find|no (obvious )?warning signs|doesn'?t guarantee|scams change)", re.IGNORECASE)
+    picked = [s for s in steps if not generic.search(s)][:3]
+    for default in LOW_RISK_DEFAULT_CHECKS:
+        if len(picked) >= 3:
+            break
+        picked.append(default)
+    return picked
+
+
 def _verdict_key(risk):
     risk = (risk or "").lower()
     if "high" in risk:
@@ -634,16 +655,23 @@ def build_html_email(submission):
     elif vkey == "attention":
         next_step = "Hold off acting on it until you have checked the request independently."
     else:
-        next_step = "If the message isn't relevant to you, you can safely ignore it."
+        next_step = "If you weren't expecting it, you can ignore it. If you were, confirm it through the official app or website before you act."
 
     # Break the advice into short numbered steps: far easier to read than one
     # long paragraph. Falls back to the general next step if there is no advice.
     steps = [s.strip() for s in re.split(r"(?<=[.!?])\s+", action.strip()) if s.strip()] or [next_step]
+    steps_title = "What to do now"
+    markers = [str(i) for i in range(1, 7)]
+    if vkey == "low":
+        # No obvious signs: we still recommend three checks, lettered a) b) c).
+        steps = low_risk_checks(steps)
+        steps_title = "We recommend you check"
+        markers = ["a", "b", "c"]
     steps_html = "".join(
         f'<tr><td valign="top" style="width:34px; padding:0 0 14px 0;">'
-        f'<div style="width:24px; height:24px; border-radius:12px; background:#0F1E45; color:#FFFFFF; font-size:13px; font-weight:700; line-height:24px; text-align:center;">{i}</div></td>'
+        f'<div style="width:24px; height:24px; border-radius:12px; background:#0F1E45; color:#FFFFFF; font-size:13px; font-weight:700; line-height:24px; text-align:center;">{m}</div></td>'
         f'<td valign="top" style="padding:1px 0 14px 0; font-size:16px; line-height:1.5; color:#1F2937;">{html_escape(s)}</td></tr>'
-        for i, s in enumerate(steps[:6], 1)
+        for m, s in zip(markers, steps[:6])
     )
 
     confirm_html = "".join(
@@ -806,7 +834,7 @@ def build_html_email(submission):
     </td></tr>
 
     <tr><td style="padding:28px 32px 0 32px;">
-        {section_title("What to do now")}
+        {section_title(steps_title)}
         <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">{steps_html}</table>
     </td></tr>
 
@@ -871,7 +899,11 @@ def build_plain_text_email(submission):
     ]
     if submission.get("scam_type"):
         lines.append(f"Likely type: {submission.get('scam_type')}")
-    lines += ["", "WHAT TO DO NOW", submission.get("recommended_action") or ""]
+    if vkey == "low":
+        steps = [s.strip() for s in re.split(r"(?<=[.!?])\s+", (submission.get("recommended_action") or "").strip()) if s.strip()]
+        lines += ["", "WE RECOMMEND YOU CHECK"] + [f"{m}) {s}" for m, s in zip("abc", low_risk_checks(steps))]
+    else:
+        lines += ["", "WHAT TO DO NOW", submission.get("recommended_action") or ""]
     lines += ["", "HOW TO CONFIRM IT YOURSELF"] + [f"- {t}: {d}" for t, d in CONFIRM_STEPS]
     if findings:
         lines += ["", "WHY WE THINK THIS"] + [f"- {f}" for f in findings[:5]]
