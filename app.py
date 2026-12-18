@@ -1027,6 +1027,25 @@ _WARNING_BEFORE = re.compile(
 )
 
 
+def _is_known_official_site(value):
+    """True for a website on our own checked lists of genuine organisations
+    (banks, government, couriers, Zoho, PayPal...), so advice like "type
+    zoho.com into your browser yourself" can go out. A site taken from the
+    message itself is never trusted this way: only these fixed lists count."""
+    if value[:1].isdigit() or value.startswith("+"):
+        return False
+    try:
+        import review_checks
+        host = re.sub(r"^(https?://)?(www\.)?", "", value.lower()).split("/")[0]
+        rd = review_checks.registrable_domain(host)
+        if rd in review_checks.SENDING_SERVICES:
+            return True
+        return any(rd == d or host == d or host.endswith("." + d)
+                   for brand in review_checks.BRANDS.values() for d in brand.get("domains", []))
+    except Exception:
+        return False
+
+
 def _in_original(value, submission):
     original = " ".join(str(submission.get(k) or "") for k in ("body", "subject", "screenshot_text")).lower()
     plain = re.sub(r"[\s().-]", "", value.lower())
@@ -1041,6 +1060,8 @@ def contact_details_in_reply(submission):
             for match in pattern.finditer(text):
                 value = match.group(0).strip(" .,;:)(")
                 if not value or _ALLOWED_CONTACTS.search(value) or value in found:
+                    continue
+                if _is_known_official_site(value):
                     continue
                 before = re.split(r"(?<=[.!?])\s+", text[:match.start()])[-1]
                 if _WARNING_BEFORE.search(before) and _in_original(value, submission):
