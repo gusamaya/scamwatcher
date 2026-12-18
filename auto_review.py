@@ -90,6 +90,8 @@ Then assess it the way an experienced, careful scam reviewer would:
 - Low Risk: no obvious warning signs (never described as safe).
 Don't invent details you can't see. If the screenshot is unreadable or isn't a message, say so and use Needs Attention.
 
+Messages in another language: if most of the message is not in English, rate it High Risk unless the person's notes say they speak that language or were expecting a message in it. An unexpected message in another language is a common scam tactic, aimed at people who may find it harder to check. Start the recommended action by naming the language and the condition, for example: "This message is in Chinese. If you weren't expecting a message in Chinese, treat it as a scam: don't tap the link or reply." Then give the usual advice on confirming independently. If the notes say they speak the language or were expecting it, assess the message on its other signs as usual. Note the language in the observations either way.
+
 Write the advice in plain, warm, practical language. Never ask the person for passwords, PINs or payment. Common Australian scams to recognise: unpaid toll or fine texts (Linkt, state fines); parcel redelivery fees (Australia Post, couriers); ATO and myGov refunds or debts; bank security alerts and "payment on hold"; fake invoices and changed bank details; investment and crypto offers with fake celebrity endorsements; job and task scams; "Hi Mum" messages from new numbers; account takeovers and requests to send back a verification code.
 
 Wording rules, which matter as much as the assessment:
@@ -118,7 +120,17 @@ REVIEW_TOOL = {
             "scam_type": {"type": "string", "description": "Short name of the likely scam type, or empty if none."},
             "recommended_action": {"type": "string", "description": "What the person should do, in one to three plain sentences."},
             "observations": {"type": "array", "items": {"type": "string"}, "description": "Two to six specific things you noticed, each one short sentence."},
-            "confidence": {"type": "string", "enum": ["High", "Medium", "Low"]},
+            "confidence": {
+                "type": "string",
+                "enum": ["High", "Medium", "Low"],
+                "description": (
+                    "How clearly you could read the screenshot, not how sure you are of the rating. "
+                    "High: all the message text is clear and complete (a translation of a clear "
+                    "non-English message still counts as High). Medium: some text is cut off, blurry "
+                    "or uncertain. Low: most of it can't be read. An uncertain rating is fine with "
+                    "High confidence: use Needs Attention and say how to check."
+                ),
+            },
         },
         "required": ["readable", "transcript", "risk_rating", "recommended_action", "observations", "confidence"],
     },
