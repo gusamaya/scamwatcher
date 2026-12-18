@@ -502,6 +502,19 @@ def main():
 
                     _insert_submission_flexible(insert_submission, email_record, clean)
 
+                    # The rule-based result is saved; now ask Claude for its
+                    # assessment, using the rule findings as facts. Automatic
+                    # replies wait (up to 10 minutes) for this to finish.
+                    try:
+                        import auto_review
+                        from database import get_submission_by_message_id
+
+                        saved = get_submission_by_message_id(message_id)
+                        if saved is not None:
+                            auto_review.review_email_in_background(saved["id"])
+                    except Exception as exc:
+                        print(f"[{_now()}] Couldn't start the AI review for {message_id}: {exc}")
+
                     try:
                         _mark_as_read(mark_email_as_read, email_record)
                     except Exception as exc:

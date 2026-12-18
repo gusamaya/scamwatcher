@@ -1006,7 +1006,13 @@ def defang_links(text):
     return _DEFANG_URL.sub(_fix, text)
 
 
-_EMAIL_TEXT_FIELDS = ("recommended_action", "findings", "observations", "scam_type", "summary", "reason", "risk_summary", "headline")
+# Everything from the submission that the reply can show, including the
+# quoted original message (body, subject) and the text read from a screenshot.
+_EMAIL_TEXT_FIELDS = (
+    "recommended_action", "findings", "observations", "scam_type", "summary", "reason",
+    "risk_summary", "headline", "human_summary", "proposed_response", "body", "subject",
+    "screenshot_text", "from_header",
+)
 
 
 def defanged_for_email(submission):
@@ -1165,6 +1171,14 @@ def send_submission_response(submission_id, manual=False):
         return False, f"Failed to send response: {str(exc)}"
 
 
+def _email_ai_on():
+    try:
+        import auto_review
+        return auto_review.is_enabled()
+    except Exception:
+        return False
+
+
 def get_pending_auto_send_ids(limit=25):
     conn = get_connection()
     rows = conn.execute(
@@ -1179,7 +1193,15 @@ def get_pending_auto_send_ids(limit=25):
           AND (
             -- Emails forwarded to us by a person. Direct emails (the "sender"
             -- is usually the scammer) and older records always wait for a person.
-            submission_type = 'forwarded'
+            -- Each waits for Claude's assessment (or its failure) so the
+            -- better reply goes out; after 10 minutes, or with Claude off,
+            -- the rule-based reply is sent instead.
+            (submission_type = 'forwarded'
+             AND (AI_ON = 0
+                  OR COALESCE(auto_review, '') <> ''
+                  OR COALESCE(auto_review_error, '') <> ''
+                  OR created_at IS NULL
+                  OR datetime(created_at) < datetime('now', '-10 minutes')))
             OR
             -- Website-form screenshots, once the automatic review has read them
             -- with HIGH confidence. Medium/low confidence, unreadable images,
@@ -1196,7 +1218,8 @@ def get_pending_auto_send_ids(limit=25):
           )
         ORDER BY datetime(received_at) ASC, id ASC
         LIMIT ?
-        """.replace("SCREENSHOTS_OK", "1" if AUTO_SEND_SCREENSHOTS else "0"),
+        """.replace("SCREENSHOTS_OK", "1" if AUTO_SEND_SCREENSHOTS else "0")
+           .replace("AI_ON", "1" if _email_ai_on() else "0"),
         (MAX_SEND_ATTEMPTS, SCREENSHOT_AUTO_SEND_AFTER, limit),
     ).fetchall()
     conn.close()
