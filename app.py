@@ -1429,6 +1429,77 @@ def start_background_threads():
         start_auto_send_thread()
         start_inbox_worker_thread()
         start_auto_review_catch_up()
+        try:
+            import push_alerts
+            push_alerts.start(submissions_waiting_for_person)
+        except Exception as exc:
+            print(f"[Alerts] Not started: {exc}", flush=True)
+
+
+def _minutes_since(value):
+    try:
+        import calendar
+        created = datetime.strptime(str(value)[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S")
+        return (time.time() - calendar.timegm(created.timetuple())) / 60  # created_at is UTC
+    except (TypeError, ValueError):
+        return 10_000
+
+
+def submissions_waiting_for_person(since_utc):
+    """Submissions that arrived since since_utc (UTC) and now need a person:
+    'approval' = the reply is drafted but won't be sent automatically;
+    'manual' = the reply still has to be written. Used for phone alerts.
+
+    Items still being worked on automatically are left out until that
+    finishes: a forwarded email waits up to 10 minutes for Claude, and a
+    screenshot's review usually takes under a minute (allowed 5)."""
+    conn = get_connection()
+    rows = conn.execute(
+        """
+        SELECT id FROM submissions
+        WHERE COALESCE(is_internal, 0) = 0
+          AND COALESCE(exclude_from_calibration, 0) = 0
+          AND COALESCE(submission_type, '') <> 'direct'
+          AND LOWER(COALESCE(response_status, 'draft')) IN ('draft', 'manual')
+          AND created_at IS NOT NULL
+          AND datetime(created_at) >= datetime(?)
+        ORDER BY id
+        LIMIT 200
+        """,
+        (since_utc,),
+    ).fetchall()
+    conn.close()
+    if not rows:
+        return []
+
+    ai_on = _email_ai_on()
+    auto_ids = set(get_pending_auto_send_ids(limit=1000)) if AUTO_SEND_ENABLED else set()
+    waiting = []
+    for row in rows:
+        submission = get_submission(row["id"])
+        if not submission:
+            continue
+        status = (submission.get("response_status") or "draft").strip().lower()
+        age = _minutes_since(submission.get("created_at"))
+        reviewed = bool(submission.get("auto_review") or submission.get("auto_review_error"))
+
+        if status == "manual":
+            if ai_on and not submission.get("auto_review_error") and age < 5:
+                continue  # the automatic review is probably still reading it
+            waiting.append((row["id"], "manual"))
+            continue
+
+        if not AUTO_SEND_ENABLED:
+            waiting.append((row["id"], "approval"))
+            continue
+        if submission.get("submission_type") == "forwarded" and ai_on and not reviewed and age < 10:
+            continue  # still waiting for Claude's assessment
+        if row["id"] in auto_ids:
+            allowed, _reason = can_auto_send_submission(submission, manual=False)
+            if allowed:
+                continue  # will be sent automatically
+        waiting.append((row["id"], "approval"))
+    return waiting
 
 
 def get_filter_counts():
@@ -1527,7 +1598,8 @@ if os.environ.get("SW_START_THREADS_AFTER_FORK") != "1" and (
 # Login and CSRF protection
 # ------------------------------------------------------------------
 
-PUBLIC_ENDPOINTS = {"login", "static", "intake", "enquiry", "health", "api_chat", "api_hit", "api_social_stats"}
+PUBLIC_ENDPOINTS = {"login", "static", "intake", "enquiry", "health", "api_chat", "api_hit", "api_social_stats",
+                    "app_manifest", "service_worker"}
 # Posted from the public website, which cannot hold a dashboard session token.
 # The two API endpoints take JSON (no cookies) and check the website's origin.
 CSRF_EXEMPT_ENDPOINTS = {"intake", "enquiry", "api_chat", "api_hit", "api_social_stats"}
@@ -2252,6 +2324,81 @@ def stats_page():
     if "data" not in result:
         return "The statistics are taking too long to load. Please try again in a minute.", 503
     return render_template("stats.html", data=result["data"])
+
+
+# ------------------------------------------------------------------
+# Phone alerts (home-screen app + push notifications), see push_alerts.py
+# ------------------------------------------------------------------
+
+@app.route("/manifest.webmanifest")
+def app_manifest():
+    manifest = {
+        "name": "ScamWatcher dashboard",
+        "short_name": "ScamWatcher",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#ffffff",
+        "theme_color": "#0b1f3a",
+        "icons": [
+            {"src": url_for("static", filename="icon-192.png"), "sizes": "192x192", "type": "image/png"},
+            {"src": url_for("static", filename="icon-512.png"), "sizes": "512x512", "type": "image/png"},
+        ],
+    }
+    response = app.response_class(json.dumps(manifest), mimetype="application/manifest+json")
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+@app.route("/sw.js")
+def service_worker():
+    response = send_file(os.path.join(app.root_path, "static", "sw.js"), mimetype="text/javascript")
+    response.headers["Cache-Control"] = "no-cache"
+    response.headers["Service-Worker-Allowed"] = "/"
+    return response
+
+
+@app.route("/alerts")
+def alerts_page():
+    import push_alerts
+    push_alerts.init()
+    return render_template(
+        "alerts.html",
+        configured=push_alerts.is_configured(),
+        public_key=push_alerts.VAPID_PUBLIC_KEY,
+        devices=push_alerts.subscription_count(),
+    )
+
+
+@app.route("/alerts/subscribe", methods=["POST"])
+def alerts_subscribe():
+    import push_alerts
+    if not push_alerts.is_configured():
+        return {"ok": False, "message": "Alerts aren't set up on the server yet."}, 503
+    try:
+        data = json.loads(request.form.get("subscription", "") or "{}")
+    except ValueError:
+        data = {}
+    push_alerts.init()
+    ok, message = push_alerts.save_subscription(data, label=request.form.get("label", ""))
+    return {"ok": ok, "message": message}, (200 if ok else 400)
+
+
+@app.route("/alerts/unsubscribe", methods=["POST"])
+def alerts_unsubscribe():
+    import push_alerts
+    push_alerts.init()
+    push_alerts.remove_subscription(request.form.get("endpoint", ""))
+    return {"ok": True, "message": "Alerts are off for this device."}
+
+
+@app.route("/alerts/test", methods=["POST"])
+def alerts_test():
+    import push_alerts
+    delivered = push_alerts.send_to_all("test")
+    if delivered:
+        return {"ok": True, "message": f"Test alert sent to {delivered} device(s)."}
+    return {"ok": False, "message": "No device received it. Turn alerts on first, on this device."}, 400
 
 
 @app.route("/submission/<int:submission_id>/screenshot/<name>")

@@ -6,3 +6,4 @@ python-dotenv>=1.2.4,<2
 imapclient>=4.3.0,<5
 pypdf>=7.4.1,<8
 Pillow>=13.0.0,<14
+pywebpush>=2.0.3,<3
