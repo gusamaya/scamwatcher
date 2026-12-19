@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Scam report #{{ r.id }}{% endblock %}
+
+{% block content %}
+<style>
+    .rd-pad{padding:20px 22px;}
+    .rd-grid{display:grid; grid-template-columns:180px 1fr; gap:8px 16px; font-size:14px;}
+    .rd-grid dt{color:#6B7280;}
+    .rd-grid dd{margin:0; word-break:break-word;}
+    .rd-details{white-space:pre-wrap; font-size:15px; line-height:1.55; margin:0;}
+    .rd-shots{display:flex; flex-wrap:wrap; gap:12px;}
+    .rd-shots img{max-width:320px; max-height:560px; border:1px solid #E5E7EB; border-radius:6px;}
+    .rd-note{color:#6B7280; font-size:13px;}
+</style>
+
+<div class="page-head">
+    <div>
+        <p class="page-lede"><a href="{{ url_for('reports_page') }}">← All scam reports</a></p>
+        <h1 class="page-title">Scam report #{{ r.id }}</h1>
+        <p class="page-lede">Received <span data-utc="{{ r.received_at }}">{{ r.received_at }}</span>. No reply is sent for reports.</p>
+    </div>
+</div>
+
+<section class="panel rd-pad">
+    <dl class="rd-grid">
+        <dt>How it reached them</dt><dd>{{ r.channel or 'Not stated' }}</dd>
+        <dt>Pretending to be</dt><dd>{{ r.pretended or 'Not stated' }}</dd>
+        <dt>When</dt><dd>{{ r.happened or 'Not stated' }}</dd>
+        <dt>Website, number or account used</dt><dd>{{ r.contact_used or 'Not stated' }}{% if r.contact_used %} <span class="rd-note">(don't visit or call it)</span>{% endif %}</dd>
+        <dt>Outcome</dt><dd>{{ r.outcome_label }}</dd>
+        <dt>Email</dt><dd>{{ r.email or 'Not given' }}{% if r.email %} <span class="rd-note">(only to ask them a follow-up question)</span>{% endif %}</dd>
+    </dl>
+</section>
+
+<section class="panel rd-pad" style="margin-top:16px;">
+    <h2 class="section-title">What happened</h2>
+    {% if r.details %}<p class="rd-details">{{ r.details }}</p>{% else %}<p class="rd-note">No description, screenshots only.</p>{% endif %}
+</section>
+
+{% if r.screenshot_files %}
+<section class="panel rd-pad" style="margin-top:16px;">
+    <h2 class="section-title">Screenshots</h2>
+    <div class="rd-shots">
+        {% for name in r.screenshot_files %}
+            <a href="{{ url_for('report_image', report_id=r.id, name=name) }}" target="_blank" rel="noopener"><img src="{{ url_for('report_image', report_id=r.id, name=name) }}" alt="Screenshot {{ loop.index }}"></a>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+
+<section class="panel rd-pad" style="margin-top:16px;">
+    <form method="post" action="{{ url_for('report_delete', report_id=r.id) }}" onsubmit="return confirm('Delete this report and its screenshots? This can\'t be undone.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-warn">Delete this report</button>
+        <span class="rd-note">For example, if the person asks us to remove it.</span>
+    </form>
+</section>
+{% endblock %}

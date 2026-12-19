@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Scam reports{% endblock %}
+
+{% block content %}
+<style>
+    .rp-pad{padding:18px 20px;}
+    .rp-table{width:100%; border-collapse:collapse; font-size:14px;}
+    .rp-table th{text-align:left; font-weight:600; color:#6B7280; padding:8px; border-bottom:1px solid #E5E7EB;}
+    .rp-table td{padding:10px 8px; border-bottom:1px solid #F3F4F6; vertical-align:top;}
+    .rp-table tr.is-new td{background:#F5F8FF;}
+    .rp-table a{font-weight:600;}
+    .rp-tag{display:inline-block; padding:2px 8px; border-radius:4px; font-size:12px; font-weight:700;}
+    .rp-tag.loss{background:#FEF3F2; color:#B42318;}
+    .rp-tag.new{background:#EFF4FB; color:#1D4E89;}
+    .rp-snip{color:#4B5563; max-width:46ch;}
+    .rp-empty{color:#6B7280; padding:24px 0;}
+</style>
+
+<div class="page-head">
+    <div>
+        <h1 class="page-title">Scam reports</h1>
+        <p class="page-lede">Scams people have told us about through the website's "Report a scam" page. Nobody is waiting for a reply. Use them to spot trends and warn others, always in our own words and never with anyone's details.</p>
+    </div>
+</div>
+
+<section class="panel rp-pad">
+    {% if not reports %}
+        <p class="rp-empty">No reports yet. They'll appear here when people use scamwatcher.com.au/report.</p>
+    {% else %}
+    <table class="rp-table">
+        <thead><tr><th>#</th><th>Received</th><th>How it reached them</th><th>Pretending to be</th><th>What happened</th><th>Outcome</th></tr></thead>
+        <tbody>
+        {% for r in reports %}
+            <tr{% if not r.seen %} class="is-new"{% endif %}>
+                <td><a href="{{ url_for('report_detail', report_id=r.id) }}">#{{ r.id }}</a>{% if not r.seen %} <span class="rp-tag new">New</span>{% endif %}</td>
+                <td><span data-utc="{{ r.received_at }}">{{ r.received_at }}</span></td>
+                <td>{{ r.channel or '—' }}</td>
+                <td>{{ r.pretended or '—' }}</td>
+                <td class="rp-snip">{{ (r.details or ('Screenshot only' if r.screenshot_files else ''))|truncate(120) }}{% if r.screenshot_files %} · {{ r.screenshot_files|length }} screenshot{{ 's' if r.screenshot_files|length != 1 }}{% endif %}</td>
+                <td>{% if r.outcome in ('money', 'details') %}<span class="rp-tag loss">{{ r.outcome_label }}</span>{% else %}{{ r.outcome_label }}{% endif %}</td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+</section>
+{% endblock %}
