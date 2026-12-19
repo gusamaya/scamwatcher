@@ -30,6 +30,8 @@ PRIVACY = f"""
 <p>When you forward a message to <a href="mailto:check@scamwatcher.com.au">check@scamwatcher.com.au</a>, we receive the whole email: your email address, the forwarded message, its sender details, subject, links, attachments and any images or screenshots.</p>
 <h3>When you use the form on our website</h3>
 <p>We receive the email address you give us, where you received the message, the screenshots you upload and any notes you add.</p>
+<h3>When you report a scam</h3>
+<p>We receive what you tell us about the scam: how it reached you, who they pretended to be, what happened, any website, phone number or account they used, when it happened and whether you responded, plus any screenshots. If you give us your email address, we use it only to ask you a follow-up question. We don't reply to reports.</p>
 <h3>When you send us an enquiry</h3>
 <p>We receive your name, organisation, email address, phone number and message, and use them only to reply to you.</p>
 <h3>Information about other people</h3>
@@ -54,6 +56,7 @@ PRIVACY = f"""
 <ul>
 <li>To check the message you sent and email you our assessment and advice.</li>
 <li>To answer your follow-up questions.</li>
+<li>To spot new scams and warn others. When we share a warning, we describe the scam in our own words and never include your name, contact details or anything else that identifies you.</li>
 <li>To keep the service secure and prevent misuse.</li>
 <li>To improve how we spot scams, for example by adding a new type of scam to our checks.</li>
 </ul>
