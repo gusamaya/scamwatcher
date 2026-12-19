@@ -2069,6 +2069,8 @@ def api_chat():
         return _cors(app.make_response(("", 204)), origin)
     if not origin:
         return _cors(app.make_response(({"error": "Not allowed."}, 403)), "")
+    started = time.time()
+    print("[Chat] Request received.", flush=True)
     if not serena_chat.chat_enabled():
         return _cors(app.make_response(({"reply": "Serena isn't available right now. You can still send a message to us for a free check at scamwatcher.com.au/check."}, 200)), origin)
     payload = request.get_json(silent=True) or {}
@@ -2078,19 +2080,44 @@ def api_chat():
     ok, why = serena_chat.allowed(_client_address())
     if not ok:
         return _cors(app.make_response(({"reply": why}, 429)), origin)
+    # The answer is fetched on its own thread with a hard 30-second limit, so
+    # a slow or stuck call can never leave the visitor waiting. If a request
+    # is stuck for 45 seconds, every thread's stack is written to the log.
+    import faulthandler
+    import sys
+    faulthandler.dump_traceback_later(45, repeat=False, file=sys.stderr)
+    result = {}
+
+    def _fetch():
+        try:
+            result["reply"] = serena_chat.ask(messages)
+        except Exception as exc:
+            result["error"] = str(exc)
+
     try:
-        reply = serena_chat.ask(messages)
-    except Exception as exc:
-        print(f"[Chat] {exc}", flush=True)
+        worker = threading.Thread(target=_fetch, daemon=True, name="serena-chat")
+        worker.start()
+        worker.join(30)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+    if result.get("reply"):
+        reply = result["reply"]
+        print(f"[Chat] Answered in {time.time() - started:.1f}s.", flush=True)
+    else:
+        print(f"[Chat] No answer after {time.time() - started:.1f}s: {result.get('error', 'still waiting')}", flush=True)
         reply = ("Sorry, I couldn't answer just now. Please try again in a moment, or send the message to us "
                  "for a free check at scamwatcher.com.au/check.")
-    try:
-        stats = _stats()
-        if len(messages) == 1:
-            stats.record_event("chat_open")
-        stats.record_event("chat_message")
-    except Exception as exc:
-        print(f"[Stats] {exc}", flush=True)
+
+    def _count():
+        try:
+            stats = _stats()
+            if len(messages) == 1:
+                stats.record_event("chat_open")
+            stats.record_event("chat_message")
+        except Exception as exc:
+            print(f"[Stats] {exc}", flush=True)
+
+    threading.Thread(target=_count, daemon=True, name="chat-stats").start()
     return _cors(app.make_response(({"reply": reply}, 200)), origin)
 
 
