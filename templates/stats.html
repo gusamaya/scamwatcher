@@ -1,69 +1,105 @@
 {% extends "base.html" %}
-{% block title %}Visits and chat{% endblock %}
+{% block title %}Report{% endblock %}
 
 {% block content %}
-{% set ev = data.events %}
-{% set submitted = data.submissions | sum(attribute='count') %}
+{% set t = data.totals %}
+{% set metrics = [
+    ('Website visits', t.visits, 'Arrivals from outside the site: social, search, other websites or a typed address.'),
+    ('Page views', t.views, 'Every page opened, including moving between our pages.'),
+    ('Messages sent for checking', t.submissions, 'Website form and forwarded emails.'),
+    ('Chat conversations', t.chats, 'Conversations started with Ask Serena.'),
+] %}
+{% set max_visits = (data.daily | map(attribute='visits') | max) or 1 %}
+<style>
+    .rep-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:16px;}
+    .rep-pad{padding:18px 20px;}
+    .rep-card h2{margin:0 0 2px; font-size:15px;}
+    .rep-card .note{margin:0 0 12px; padding:0; font-size:13px; color:#6B7280; line-height:1.4;}
+    .rep-big{font-size:34px; font-weight:700; line-height:1; margin:0 0 10px;}
+    .rep-row{display:flex; justify-content:space-between; font-size:14px; padding:4px 0; border-top:1px solid #EEF1F4;}
+    .rep-row span:last-child{font-weight:600;}
+    .rep-table{width:100%; border-collapse:collapse; font-size:14px;}
+    .rep-table th{text-align:right; font-weight:600; color:#6B7280; padding:6px 8px; border-bottom:1px solid #E5E7EB;}
+    .rep-table th:first-child,.rep-table td:first-child{text-align:left;}
+    .rep-table td{text-align:right; padding:6px 8px; border-bottom:1px solid #F3F4F6;}
+    .rep-table tr.is-today td{background:#F5F8FF; font-weight:600;}
+    .rep-bar{display:inline-block; height:8px; border-radius:4px; background:#1D4E89; vertical-align:middle; margin-right:6px;}
+    .rep-muted{color:#9CA3AF;}
+</style>
+
 <div class="page-head">
     <div>
-        <h1 class="page-title">Visits and chat</h1>
-        <p class="page-lede">Website visits, where people came from, and Ask Serena use over the last {{ data.days }} days. Counted without cookies or any personal details.</p>
+        <h1 class="page-title">Report</h1>
+        <p class="page-lede">Live figures for the website and checking service. Updated {{ data.updated }} (Brisbane time); this page refreshes every minute. Counted without cookies or personal details.</p>
     </div>
     <p class="page-lede">
+        Daily table:
         {% for d in [7, 30, 90] %}
             {% if d == data.days %}<strong>{{ d }} days</strong>{% else %}<a href="{{ url_for('stats_page', days=d) }}">{{ d }} days</a>{% endif %}{% if not loop.last %} · {% endif %}
         {% endfor %}
     </p>
 </div>
 
-<section class="panel" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:16px;">
-    <div><p class="nav-heading">Page views</p><p style="font-size:28px; font-weight:700; margin:4px 0 0;">{{ data.total_views }}</p></div>
-    <div><p class="nav-heading">Chat conversations</p><p style="font-size:28px; font-weight:700; margin:4px 0 0;">{{ ev.get('chat_open', 0) }}</p></div>
-    <div><p class="nav-heading">Chat messages</p><p style="font-size:28px; font-weight:700; margin:4px 0 0;">{{ ev.get('chat_message', 0) }}</p></div>
-    <div><p class="nav-heading">Messages sent for checking</p><p style="font-size:28px; font-weight:700; margin:4px 0 0;">{{ submitted }}</p></div>
+<div class="rep-grid">
+    {% for label, p, note in metrics %}
+    <section class="panel rep-card rep-pad">
+        <h2>{{ label }}</h2>
+        <p class="note">{{ note }}</p>
+        <p class="rep-big">{{ p.today }} <span style="font-size:14px; font-weight:500; color:#6B7280;">today</span></p>
+        <div class="rep-row"><span>Last 7 days</span><span>{{ p.week }}</span></div>
+        {% if data.days != 7 %}<div class="rep-row"><span>Last {{ data.days }} days</span><span>{{ p.period }}</span></div>{% endif %}
+        <div class="rep-row"><span>All time</span><span>{{ p.total }}</span></div>
+    </section>
+    {% endfor %}
+</div>
+
+<section class="panel rep-pad" style="margin-top:16px;">
+    <h2 class="nav-heading">Day by day</h2>
+    <div style="overflow-x:auto;">
+    <table class="rep-table">
+        <thead><tr><th>Day</th><th>Visits</th><th>Page views</th><th>Website form</th><th>Forwarded emails</th><th>Chats</th></tr></thead>
+        <tbody>
+        {% for row in data.daily %}
+        <tr{% if row.day == data.today %} class="is-today"{% endif %}>
+            <td>{{ row.day }}{% if row.day == data.today %} (today){% endif %}</td>
+            <td><span class="rep-bar" style="width:{{ (row.visits / max_visits * 80) | round(0, 'ceil') | int }}px;"></span>{{ row.visits }}</td>
+            <td>{{ row.views }}</td>
+            <td>{{ row.web_form }}</td>
+            <td>{{ row.email }}</td>
+            <td>{{ row.chats }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
 </section>
 
-<div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:16px; margin-top:16px;">
-    <section class="panel">
-        <h2 class="nav-heading">Where visitors came from</h2>
-        <table style="width:100%; border-collapse:collapse;">
+<div class="rep-grid" style="margin-top:16px;">
+    <section class="panel rep-pad">
+        <h2 class="nav-heading">Where visits came from ({{ data.days }} days)</h2>
+        <table class="rep-table">
             {% for row in data.by_source %}
-            <tr><td style="padding:6px 0;">{{ row.source }}</td><td style="text-align:right; font-weight:600;">{{ row.views }}</td></tr>
+            <tr><td>{{ row.source }}</td><td>{{ row.visits }}</td></tr>
             {% else %}
-            <tr><td style="padding:6px 0; color:#6B7280;">No visits counted yet.</td></tr>
+            <tr><td class="rep-muted">No visits counted yet.</td></tr>
             {% endfor %}
         </table>
     </section>
-    <section class="panel">
-        <h2 class="nav-heading">Pages</h2>
-        <table style="width:100%; border-collapse:collapse;">
+    <section class="panel rep-pad">
+        <h2 class="nav-heading">Pages ({{ data.days }} days)</h2>
+        <table class="rep-table">
             {% for row in data.by_page %}
-            <tr><td style="padding:6px 0;">{{ row.page }}</td><td style="text-align:right; font-weight:600;">{{ row.views }}</td></tr>
+            <tr><td>{{ row.page }}</td><td>{{ row.views }}</td></tr>
             {% else %}
-            <tr><td style="padding:6px 0; color:#6B7280;">No visits counted yet.</td></tr>
+            <tr><td class="rep-muted">No page views counted yet.</td></tr>
             {% endfor %}
         </table>
     </section>
-    <section class="panel">
-        <h2 class="nav-heading">Messages sent for checking, by type</h2>
-        <table style="width:100%; border-collapse:collapse;">
-            {% for row in data.submissions %}
-            <tr><td style="padding:6px 0;">{{ {'web_form': 'Website form', 'forwarded': 'Forwarded email', 'direct': 'Sent directly'}.get(row.kind, row.kind) }}</td><td style="text-align:right; font-weight:600;">{{ row.count }}</td></tr>
-            {% else %}
-            <tr><td style="padding:6px 0; color:#6B7280;">None in this period.</td></tr>
-            {% endfor %}
-        </table>
-    </section>
-    <section class="panel">
-        <h2 class="nav-heading">Page views by day</h2>
-        <table style="width:100%; border-collapse:collapse;">
-            {% for row in data.by_day %}
-            <tr><td style="padding:6px 0;">{{ row.day }}</td><td style="text-align:right; font-weight:600;">{{ row.views }}</td></tr>
-            {% else %}
-            <tr><td style="padding:6px 0; color:#6B7280;">No visits counted yet.</td></tr>
-            {% endfor %}
-        </table>
+    <section class="panel rep-pad">
+        <h2 class="nav-heading">Social posts</h2>
+        <p class="page-lede" style="margin:0;">Post reach and interactions will show here once the ScamWatcher Facebook and Instagram accounts are connected in Metricool. Until then, add <code>?utm_source=facebook</code> or <code>?utm_source=instagram</code> to links you post, so visits from them show under "Where visits came from".</p>
     </section>
 </div>
-<p class="page-lede" style="margin-top:16px;">Tip: links you post can say where they came from by adding <code>?utm_source=facebook</code> (or instagram, newsletter…) to the end.</p>
+
+<script>setTimeout(function () { location.reload(); }, 60000);</script>
 {% endblock %}
