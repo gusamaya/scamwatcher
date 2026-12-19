@@ -1527,10 +1527,10 @@ if os.environ.get("SW_START_THREADS_AFTER_FORK") != "1" and (
 # Login and CSRF protection
 # ------------------------------------------------------------------
 
-PUBLIC_ENDPOINTS = {"login", "static", "intake", "enquiry", "health", "api_chat", "api_hit"}
+PUBLIC_ENDPOINTS = {"login", "static", "intake", "enquiry", "health", "api_chat", "api_hit", "api_social_stats"}
 # Posted from the public website, which cannot hold a dashboard session token.
 # The two API endpoints take JSON (no cookies) and check the website's origin.
-CSRF_EXEMPT_ENDPOINTS = {"intake", "enquiry", "api_chat", "api_hit"}
+CSRF_EXEMPT_ENDPOINTS = {"intake", "enquiry", "api_chat", "api_hit", "api_social_stats"}
 
 
 def get_csrf_token():
@@ -2193,8 +2193,49 @@ def api_hit():
     return _cors(app.make_response(("", 204)), origin)
 
 
+@app.route("/api/social-stats", methods=["POST"])
+def api_social_stats():
+    """Daily Facebook, Instagram and LinkedIn figures, sent by the evening
+    briefing from Metricool. Needs the SOCIAL_STATS_TOKEN as a bearer token."""
+    import hmac
+    expected = os.getenv("SOCIAL_STATS_TOKEN", "").strip()
+    given = (request.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+    if not expected or len(expected) < 24 or not hmac.compare_digest(given.encode(), expected.encode()):
+        return {"error": "Not allowed."}, 403
+    payload = request.get_json(silent=True) or {}
+    rows = payload.get("rows") if isinstance(payload, dict) else None
+    if not isinstance(rows, list) or len(rows) > 500:
+        return {"error": "Send {\"rows\": [...]}, at most 500."}, 400
+    saved = _stats().save_social(rows)
+    print(f"[Stats] Social figures saved: {saved} rows.", flush=True)
+    return {"saved": saved}, 200
+
+
+SOCIAL_STATS_URL = os.getenv("SOCIAL_STATS_URL", "https://scamwatcher-site.onrender.com/social/stats.json")
+_social_sync = {"last": 0.0}
+
+
+def _sync_social_figures():
+    """Pick up the social figures file the evening briefing publishes on the
+    website (at most every 10 minutes)."""
+    if time.time() - _social_sync["last"] < 600:
+        return
+    _social_sync["last"] = time.time()
+    try:
+        import urllib.request
+        with urllib.request.urlopen(f"{SOCIAL_STATS_URL}?t={int(time.time())}", timeout=6) as response:
+            payload = json.loads(response.read(500_000).decode("utf-8"))
+        rows = payload.get("rows") if isinstance(payload, dict) else None
+        if isinstance(rows, list):
+            saved = _stats().save_social(rows[:500])
+            print(f"[Stats] Social figures synced: {saved} rows.", flush=True)
+    except Exception as exc:
+        print(f"[Stats] Social figures not synced: {exc}", flush=True)
+
+
 @app.route("/stats")
 def stats_page():
+    _sync_social_figures()
     try:
         days = max(1, min(int(request.args.get("days", 30)), 365))
     except ValueError:

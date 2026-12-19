@@ -54,10 +54,33 @@
 </div>
 
 <section class="panel rep-pad" style="margin-top:16px;">
+    <h2 class="nav-heading">Social media</h2>
+    <p class="page-lede" style="margin:0 0 10px; font-size:13px;">From Metricool, updated each evening{% if data.social_updated %} (latest day: {{ data.social_updated }}){% endif %}. Interactions are likes, reactions, comments, shares, saves and clicks. Networks report a day or so behind.</p>
+    <div style="overflow-x:auto;">
+    <table class="rep-table">
+        <thead><tr><th>Network</th><th>Followers</th><th>Change (7 days)</th><th>Posts (7 days)</th><th>Views (7 days)</th><th>Interactions (7 days)</th><th>Interactions ({{ data.days }} days)</th></tr></thead>
+        <tbody>
+        {% for s in data.social %}
+        <tr>
+            <td>{{ s.network }}</td>
+            <td>{{ s.followers if s.followers is not none else '–' }}</td>
+            <td>{% if s.followers_change is not none %}{{ '+' if s.followers_change > 0 else '' }}{{ s.followers_change }}{% else %}–{% endif %}</td>
+            <td>{{ s.posts_week }}</td>
+            <td>{{ s.views_week }}</td>
+            <td>{{ s.interactions_week }}</td>
+            <td>{{ s.interactions_period }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+</section>
+
+<section class="panel rep-pad" style="margin-top:16px;">
     <h2 class="nav-heading">Day by day</h2>
     <div style="overflow-x:auto;">
     <table class="rep-table">
-        <thead><tr><th>Day</th><th>Visits</th><th>Page views</th><th>Website form</th><th>Forwarded emails</th><th>Chats</th></tr></thead>
+        <thead><tr><th>Day</th><th>Visits</th><th>Page views</th><th>Website form</th><th>Forwarded emails</th><th>Chats</th><th>Social interactions</th></tr></thead>
         <tbody>
         {% for row in data.daily %}
         <tr{% if row.day == data.today %} class="is-today"{% endif %}>
@@ -67,6 +90,7 @@
             <td>{{ row.web_form }}</td>
             <td>{{ row.email }}</td>
             <td>{{ row.chats }}</td>
+            <td>{{ row.social }}</td>
         </tr>
         {% endfor %}
         </tbody>
@@ -96,8 +120,8 @@
         </table>
     </section>
     <section class="panel rep-pad">
-        <h2 class="nav-heading">Social posts</h2>
-        <p class="page-lede" style="margin:0;">Post reach and interactions will show here once the ScamWatcher Facebook and Instagram accounts are connected in Metricool. Until then, add <code>?utm_source=facebook</code> or <code>?utm_source=instagram</code> to links you post, so visits from them show under "Where visits came from".</p>
+        <h2 class="nav-heading">Tracking links</h2>
+        <p class="page-lede" style="margin:0;">Add <code>?utm_source=facebook</code>, <code>instagram</code> or <code>linkedin</code> to links you post, so visits from them show under "Where visits came from".</p>
     </section>
 </div>
 

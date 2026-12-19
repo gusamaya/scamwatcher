@@ -53,8 +53,56 @@ def init():
     conn.execute("""CREATE TABLE IF NOT EXISTS site_events (
         day TEXT NOT NULL, name TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (day, name))""")
+    # Daily social figures per network, sent nightly from Metricool.
+    conn.execute("""CREATE TABLE IF NOT EXISTS social_daily (
+        day TEXT NOT NULL, network TEXT NOT NULL,
+        followers INTEGER, posts INTEGER, views INTEGER, interactions INTEGER,
+        PRIMARY KEY (day, network))""")
     conn.commit()
     conn.close()
+
+
+SOCIAL_NETWORKS = {"facebook": "Facebook", "instagram": "Instagram", "linkedin": "LinkedIn"}
+_SOCIAL_FIELDS = ("followers", "posts", "views", "interactions")
+
+
+def _as_int(value):
+    if value in (None, ""):
+        return None
+    try:
+        number = int(round(float(value)))
+    except (TypeError, ValueError):
+        return None
+    return number if 0 <= number < 10**10 else None
+
+
+def save_social(rows):
+    """Store daily social figures. Each row: {day: YYYY-MM-DD, network,
+    followers, posts, views, interactions}. A later send for the same day
+    replaces it (figures fill in as Metricool updates). Returns rows saved."""
+    saved = 0
+    conn = database.get_connection()
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        network = str(row.get("network", "")).lower()
+        day = str(row.get("day", ""))[:10]
+        if network not in SOCIAL_NETWORKS or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+            continue
+        values = [_as_int(row.get(f)) for f in _SOCIAL_FIELDS]
+        conn.execute(
+            """INSERT INTO social_daily (day, network, followers, posts, views, interactions)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(day, network) DO UPDATE SET
+                 followers = COALESCE(excluded.followers, followers),
+                 posts = COALESCE(excluded.posts, posts),
+                 views = COALESCE(excluded.views, views),
+                 interactions = COALESCE(excluded.interactions, interactions)""",
+            (day, network, *values))
+        saved += 1
+    conn.commit()
+    conn.close()
+    return saved
 
 
 def source_of(referrer, utm_source=""):
@@ -183,6 +231,32 @@ def summary(days=30):
         "events": {r["name"]: r["count"] for r in rows(
             "SELECT name, SUM(count) AS count FROM site_events WHERE day >= ? GROUP BY name", since)},
     }
+    social = []
+    for key, label in SOCIAL_NETWORKS.items():
+        def total(column, since_day):
+            return one(f"SELECT COALESCE(SUM({column}),0) FROM social_daily WHERE network = ? AND day >= ?", key, since_day)
+        latest = conn.execute(
+            "SELECT followers, day FROM social_daily WHERE network = ? AND followers IS NOT NULL "
+            "ORDER BY day DESC LIMIT 1", (key,)).fetchone()
+        week_ago = conn.execute(
+            "SELECT followers FROM social_daily WHERE network = ? AND followers IS NOT NULL AND day <= ? "
+            "ORDER BY day DESC LIMIT 1", (key, week)).fetchone()
+        social.append({
+            "network": label,
+            "followers": latest[0] if latest else None,
+            "followers_change": (latest[0] - week_ago[0]) if latest and week_ago else None,
+            "posts_week": total("posts", week), "views_week": total("views", week),
+            "interactions_week": total("interactions", week),
+            "interactions_period": total("interactions", since),
+            "views_period": total("views", since),
+        })
+    data["social"] = social
+    data["social_updated"] = (conn.execute("SELECT MAX(day) FROM social_daily").fetchone() or [None])[0]
+    social_by_day = {r["day"]: r["n"] for r in rows(
+        "SELECT day, SUM(interactions) AS n FROM social_daily WHERE day >= ? GROUP BY day", since)}
+    for row in data["daily"]:
+        row["social"] = social_by_day.get(row["day"], 0) or 0
+
     try:
         data["submission_kinds"] = rows(
             f"SELECT COALESCE(submission_type, 'email') AS kind, COUNT(*) AS count FROM submissions "
