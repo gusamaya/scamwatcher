@@ -1,0 +1,77 @@
+{
+ "updated": "2026-12-19T17:40:00+10:00",
+ "source": "Metricool, brand Scamwatcher AU",
+ "rows": [
+  {
+   "day": "2026-12-13",
+   "network": "facebook",
+   "followers": 682,
+   "views": null
+  },
+  {
+   "day": "2026-12-13",
+   "network": "linkedin",
+   "followers": 1
+  },
+  {
+   "day": "2026-12-14",
+   "network": "facebook",
+   "followers": 682,
+   "views": null
+  },
+  {
+   "day": "2026-12-14",
+   "network": "linkedin",
+   "followers": 1
+  },
+  {
+   "day": "2026-12-15",
+   "network": "facebook",
+   "followers": 682,
+   "views": 2
+  },
+  {
+   "day": "2026-12-15",
+   "network": "linkedin",
+   "followers": 1
+  },
+  {
+   "day": "2026-12-16",
+   "network": "facebook",
+   "followers": 682,
+   "views": null
+  },
+  {
+   "day": "2026-12-16",
+   "network": "linkedin",
+   "followers": 1
+  },
+  {
+   "day": "2026-12-17",
+   "network": "facebook",
+   "followers": 682,
+   "views": 12
+  },
+  {
+   "day": "2026-12-17",
+   "network": "linkedin",
+   "followers": 1
+  },
+  {
+   "day": "2026-12-18",
+   "network": "facebook",
+   "followers": 681,
+   "views": 7
+  },
+  {
+   "day": "2026-12-18",
+   "network": "linkedin",
+   "followers": 1
+  },
+  {
+   "day": "2026-12-18",
+   "network": "instagram",
+   "followers": 15
+  }
+ ]
+}
