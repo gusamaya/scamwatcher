@@ -2211,8 +2211,31 @@ def api_social_stats():
     return {"saved": saved}, 200
 
 
+SOCIAL_STATS_URL = os.getenv("SOCIAL_STATS_URL", "https://scamwatcher-site.onrender.com/social/stats.json")
+_social_sync = {"last": 0.0}
+
+
+def _sync_social_figures():
+    """Pick up the social figures file the evening briefing publishes on the
+    website (at most every 10 minutes)."""
+    if time.time() - _social_sync["last"] < 600:
+        return
+    _social_sync["last"] = time.time()
+    try:
+        import urllib.request
+        with urllib.request.urlopen(f"{SOCIAL_STATS_URL}?t={int(time.time())}", timeout=6) as response:
+            payload = json.loads(response.read(500_000).decode("utf-8"))
+        rows = payload.get("rows") if isinstance(payload, dict) else None
+        if isinstance(rows, list):
+            saved = _stats().save_social(rows[:500])
+            print(f"[Stats] Social figures synced: {saved} rows.", flush=True)
+    except Exception as exc:
+        print(f"[Stats] Social figures not synced: {exc}", flush=True)
+
+
 @app.route("/stats")
 def stats_page():
+    _sync_social_figures()
     try:
         days = max(1, min(int(request.args.get("days", 30)), 365))
     except ValueError:
