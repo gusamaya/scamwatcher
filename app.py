@@ -1636,10 +1636,10 @@ if os.environ.get("SW_START_THREADS_AFTER_FORK") != "1" and (
 # ------------------------------------------------------------------
 
 PUBLIC_ENDPOINTS = {"login", "static", "intake", "enquiry", "health", "api_chat", "api_hit", "api_social_stats",
-                    "app_manifest", "service_worker"}
+                    "app_manifest", "service_worker", "report_scam"}
 # Posted from the public website, which cannot hold a dashboard session token.
 # The two API endpoints take JSON (no cookies) and check the website's origin.
-CSRF_EXEMPT_ENDPOINTS = {"intake", "enquiry", "api_chat", "api_hit", "api_social_stats"}
+CSRF_EXEMPT_ENDPOINTS = {"intake", "enquiry", "api_chat", "api_hit", "api_social_stats", "report_scam"}
 
 
 def get_csrf_token():
@@ -1651,6 +1651,14 @@ def get_csrf_token():
 
 
 app.jinja_env.globals["csrf_token"] = get_csrf_token
+
+
+def _new_reports_count():
+    import scam_reports
+    return scam_reports.new_count()
+
+
+app.jinja_env.globals["new_reports_count"] = _new_reports_count
 app.jinja_env.globals["auto_send_enabled"] = AUTO_SEND_ENABLED
 app.jinja_env.globals["auto_review_enabled"] = auto_review.is_enabled()
 app.jinja_env.globals["auto_send_screenshots"] = AUTO_SEND_ENABLED and AUTO_SEND_SCREENSHOTS
@@ -2129,6 +2137,96 @@ def enquiry():
 
     print(f"[Enquiry] Website enquiry sent to {ENQUIRY_TO} ({enquiry_type}).", flush=True)
     return _back_to_enquiry("ok")
+
+
+# ------------------------------------------------------------------
+# Community scam reports (the website's "Report a scam" page)
+# ------------------------------------------------------------------
+
+def _back_to_report(state):
+    return redirect(f"{_website_base()}/report/?reported={state}#report", code=303)
+
+
+@app.route("/report-scam", methods=["POST"])
+def report_scam():
+    import scam_reports
+    if request.form.get("website"):  # honeypot
+        return _back_to_report("ok")
+    if not _intake_allowed("report:" + _client_address()):
+        return _back_to_report("busy")
+
+    def field(name, limit):
+        return re.sub(r"\s+", " ", (request.form.get(name) or "")).strip()[:limit]
+
+    channel = field("channel", 60)
+    channel = channel if channel in scam_reports.CHANNELS else ("Other" if channel else "")
+    happened = field("happened", 40)
+    happened = happened if happened in scam_reports.WHEN else ""
+    outcome = field("outcome", 20)
+    outcome = outcome if outcome in scam_reports.OUTCOMES else ""
+    pretended = field("pretended", 120)
+    contact_used = field("contact_used", 300)
+    details = (request.form.get("details") or "").strip()[:4000]
+    email_address = field("email", 254)
+    if email_address and not EMAIL_PATTERN.match(email_address):
+        return _back_to_report("email")
+
+    chosen = [f for f in request.files.getlist("screenshot") if f and f.filename]
+    if len(chosen) > MAX_SCREENSHOTS:
+        return _back_to_report("toomany")
+    stored_files = []
+    for upload in chosen:
+        saved_name = uploads.save_image(upload.read(MAX_UPLOAD_MB * 1024 * 1024 + 1))
+        if not saved_name:
+            uploads.delete_files(stored_files)
+            return _back_to_report("file")
+        stored_files.append(saved_name)
+
+    if not details and not stored_files:
+        return _back_to_report("empty")
+
+    scam_reports.save(channel, pretended, happened, details, contact_used, outcome, email_address, stored_files)
+    print(f"[Reports] Scam report received ({channel or 'channel not stated'}, {len(stored_files)} screenshot(s)).", flush=True)
+    # People who lost money or shared details see the urgent steps first.
+    return _back_to_report("urgent" if outcome in ("money", "details") else "ok")
+
+
+@app.route("/reports")
+def reports_page():
+    import scam_reports
+    return render_template("reports.html", reports=scam_reports.list_reports())
+
+
+@app.route("/reports/<int:report_id>")
+def report_detail(report_id):
+    import scam_reports
+    report = scam_reports.get(report_id, mark_seen=True)
+    if not report:
+        abort(404)
+    return render_template("report_detail.html", r=report)
+
+
+@app.route("/reports/<int:report_id>/delete", methods=["POST"])
+def report_delete(report_id):
+    import scam_reports
+    if scam_reports.delete(report_id):
+        flash(f"Report #{report_id} and its screenshots were deleted.", "success")
+    return redirect(url_for("reports_page"))
+
+
+@app.route("/reports/<int:report_id>/image/<name>")
+def report_image(report_id, name):
+    import scam_reports
+    report = scam_reports.get(report_id)
+    if not report or name not in report["screenshot_files"]:
+        abort(404)
+    path = uploads.file_path(name)
+    if not path or not os.path.exists(path):
+        abort(404)
+    response = send_file(path, mimetype=uploads.mime_type(name), max_age=0)
+    response.headers["Content-Security-Policy"] = "default-src 'none'; img-src 'self'"
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @app.errorhandler(413)
