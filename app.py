@@ -584,6 +584,25 @@ CONFIRM_STEPS = [
     ("From someone you know", "Contact them another way, such as calling the number already saved in your phone."),
 ]
 
+# Where to report it. Fixed wording (never written by the AI), following the
+# official guidance from Scamwatch (National Anti-Scam Centre) and the ACSC:
+# report scams to Scamwatch; if money was lost or details shared, contact the
+# bank first, then report it to police through ReportCyber; IDCARE for ID help.
+REPORT_TITLE = "Report it and help others"
+REPORT_STEPS = [
+    ("Report it to Scamwatch", "https://www.scamwatch.gov.au", "scamwatch.gov.au",
+     "It takes a few minutes, and your report helps the National Anti-Scam Centre warn others and act against scams."),
+    ("Lost money or shared bank or card details?", "", "",
+     "Call your bank now, using the number on your card or in their official app, and change any passwords you entered."),
+    ("Then report it to police through ReportCyber", "https://www.cyber.gov.au/report", "cyber.gov.au/report",
+     "This is the official way to report cybercrime in Australia."),
+    ("Shared your ID or personal details?", "", "",
+     "Contact IDCARE on 1800 595 160 for free support."),
+]
+REPORT_LOW = ("If you later find out it was a scam, report it at scamwatch.gov.au. Already clicked, paid or "
+              "shared details? Contact your bank straight away and call IDCARE on 1800 595 160 for free support.")
+
+
 # Wording a reply must never use: we can't promise a message is safe or genuine.
 UNSAFE_PROMISE_PATTERNS = [
     r"\b(is|it's|looks|appears|seems)\s+(to\s+be\s+)?(completely\s+|totally\s+|perfectly\s+)?(safe|legitimate|legit|genuine|authentic|trustworthy)\b",
@@ -685,6 +704,21 @@ def build_html_email(submission):
         f'<strong>{html_escape(title)}:</strong> {html_escape(text)}</td></tr>'
         for i, (title, text) in enumerate(CONFIRM_STEPS)
     )
+
+    if vkey == "low":
+        report_html = (f'<tr><td style="padding:20px 0 0 0; font-size:14px; line-height:1.6; color:#1F2937;">'
+                       f'{html_escape(REPORT_LOW)}</td></tr>')
+    else:
+        report_rows = ""
+        for title, url, label, text in REPORT_STEPS:
+            link = (f' (<a href="{html_escape(url)}" style="color:#1D4E89; font-weight:600;">{html_escape(label)}</a>)'
+                    if url else "")
+            report_rows += (f'<tr><td valign="top" style="width:18px; padding:0 8px 10px 0; color:#0F1E45; font-size:15px; line-height:1.5;">&#9679;</td>'
+                            f'<td valign="top" style="padding:0 0 10px 0; font-size:14px; line-height:1.55; color:#1F2937;">'
+                            f'<strong>{html_escape(title)}</strong>{link}{"" if title.endswith("?") else ":"} {html_escape(text)}</td></tr>')
+        report_html = (f'<tr><td style="padding:20px 0 0 0;">'
+                       f'<div style="font-size:12px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; color:#6B7280; margin:0 0 10px 0;">{html_escape(REPORT_TITLE)}</div>'
+                       f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">{report_rows}</table></td></tr>')
 
     font = "-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
     navy = "#0F1E45"
@@ -856,9 +890,7 @@ def build_html_email(submission):
 
     <tr><td style="padding:28px 32px 0 32px;">
         <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-top:1px solid {line};">
-            <tr><td style="padding:20px 0 0 0; font-size:14px; line-height:1.6; color:{ink};">
-                <strong>Already clicked, paid or shared details?</strong> Contact your bank straight away, change any passwords you entered, and call IDCARE on 1800 595 160 for free support.
-            </td></tr>
+            {report_html}
         </table>
     </td></tr>
 
@@ -913,9 +945,14 @@ def build_plain_text_email(submission):
     lines += ["", "HOW TO CONFIRM IT YOURSELF"] + [f"- {t}: {d}" for t, d in CONFIRM_STEPS]
     if findings:
         lines += ["", "WHY WE THINK THIS"] + [f"- {f}" for f in findings[:5]]
+    if vkey == "low":
+        lines += ["", REPORT_LOW]
+    else:
+        lines += ["", REPORT_TITLE.upper()] + [
+            f"- {title}{' (' + label + ')' if label else ''}{'' if title.endswith('?') else ':'} {text}"
+            for title, _url, label, text in REPORT_STEPS
+        ]
     lines += [
-        "",
-        "Already clicked, paid or shared details? Contact your bank straight away, change any passwords you entered, and call IDCARE on 1800 595 160 for free support.",
         "",
         "Kind regards,",
         "The ScamWatcher team",
