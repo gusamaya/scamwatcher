@@ -10,6 +10,7 @@
     .al-status{font-weight:600; margin:12px 0;}
     .al-actions{display:flex; flex-wrap:wrap; gap:10px; margin-top:8px;}
     .al-note{color:#6B7280; font-size:13px;}
+    .al-actions [hidden]{display:none !important;}
 </style>
 
 <div class="page-head">
@@ -31,7 +32,7 @@
             <button type="button" class="btn btn-quiet" id="al-test" hidden>Send a test alert</button>
             <button type="button" class="btn btn-quiet" id="al-off" hidden>Turn off alerts on this device</button>
         </div>
-        <p class="al-note">Devices with alerts on: {{ devices }}</p>
+        <p class="al-note">Devices with alerts on: <span id="al-count">{{ devices }}</span></p>
     {% endif %}
 </section>
 
@@ -66,6 +67,8 @@
     var testBtn = document.getElementById("al-test");
 
     function say(text) { statusEl.textContent = text; }
+    var countEl = document.getElementById("al-count");
+    function bump(n) { if (countEl) countEl.textContent = Math.max(0, (parseInt(countEl.textContent, 10) || 0) + n); }
     function show(on) { onBtn.hidden = on; offBtn.hidden = !on; testBtn.hidden = !on; }
 
     function keyBytes(base64url) {
@@ -115,6 +118,7 @@
                 }).then(function (res) {
                     say(res.message || (res.ok ? "Alerts are on." : "Couldn't turn alerts on."));
                     show(!!res.ok);
+                    if (res.ok && sub === null) bump(1);
                 }).catch(function (err) {
                     say(err && err.message ? err.message : "Couldn't turn alerts on.");
                 }).then(function () { onBtn.disabled = false; });
@@ -125,7 +129,7 @@
                     if (!s) return { ok: true, message: "Alerts are off for this device." };
                     var endpoint = s.endpoint;
                     return s.unsubscribe().then(function () { return post("/alerts/unsubscribe", { endpoint: endpoint }); });
-                }).then(function (res) { say(res.message); show(false); });
+                }).then(function (res) { say(res.message); show(false); bump(-1); });
             };
 
             testBtn.onclick = function () {
