@@ -1516,7 +1516,10 @@ ensure_schema()
 # Start the inbox checker and auto-sender as soon as the app loads, so emails
 # are processed even if nobody has opened the dashboard since the last deploy.
 # (Under the Flask debug reloader, only the child process starts them.)
-if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not os.environ.get("FLASK_DEBUG"):
+# Under gunicorn, gunicorn.conf.py starts them inside the worker after the
+# fork instead (see the note there), so they never run before a fork.
+if os.environ.get("SW_START_THREADS_AFTER_FORK") != "1" and (
+        os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not os.environ.get("FLASK_DEBUG")):
     start_background_threads()
 
 
