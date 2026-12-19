@@ -2035,6 +2035,51 @@ def health():
 # Website chat (Ask Serena) and privacy-friendly visit counting
 # ---------------------------------------------------------------------------
 _stats_ready = {"done": False}
+_stats_tasks = {}
+_stats_tasks_lock = threading.Lock()
+_stats_watchdog = {"started": False, "dumped": False}
+
+
+def _stats_in_background(fn, label):
+    """Run a counting task off the request, and watch for it getting stuck."""
+    def run():
+        key = threading.get_ident()
+        with _stats_tasks_lock:
+            _stats_tasks[key] = (label, time.time())
+        try:
+            fn()
+        except Exception as exc:
+            print(f"[Stats] {label}: {exc}", flush=True)
+        finally:
+            with _stats_tasks_lock:
+                _stats_tasks.pop(key, None)
+
+    _start_stats_watchdog()
+    threading.Thread(target=run, daemon=True, name=f"stats-{label}").start()
+
+
+def _start_stats_watchdog():
+    """If a counting task has been running for over 60 seconds, write every
+    thread's stack to the log once, so we can see what it's waiting for."""
+    with _stats_tasks_lock:
+        if _stats_watchdog["started"]:
+            return
+        _stats_watchdog["started"] = True
+
+    def watch():
+        import faulthandler
+        import sys
+        while True:
+            time.sleep(20)
+            with _stats_tasks_lock:
+                stuck = [(label, time.time() - t) for label, t in _stats_tasks.values() if time.time() - t > 60]
+            if stuck and not _stats_watchdog["dumped"]:
+                _stats_watchdog["dumped"] = True
+                print(f"[Stats] Stuck tasks: {stuck}. Thread stacks follow.", flush=True)
+                faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
+                sys.stderr.flush()
+
+    threading.Thread(target=watch, daemon=True, name="stats-watchdog").start()
 
 
 def _stats():
@@ -2109,15 +2154,12 @@ def api_chat():
                  "for a free check at scamwatcher.com.au/check.")
 
     def _count():
-        try:
-            stats = _stats()
-            if len(messages) == 1:
-                stats.record_event("chat_open")
-            stats.record_event("chat_message")
-        except Exception as exc:
-            print(f"[Stats] {exc}", flush=True)
+        stats = _stats()
+        if len(messages) == 1:
+            stats.record_event("chat_open")
+        stats.record_event("chat_message")
 
-    threading.Thread(target=_count, daemon=True, name="chat-stats").start()
+    _stats_in_background(_count, "chat")
     return _cors(app.make_response(({"reply": reply}, 200)), origin)
 
 
@@ -2133,15 +2175,18 @@ def api_hit():
         data = json.loads(request.get_data(as_text=True)[:2000] or "{}")
     except Exception:
         data = {}
-    try:
+    user_agent = request.headers.get("User-Agent", "")
+
+    def _count():
         stats = _stats()
         if data.get("event"):
             stats.record_event(str(data.get("event"))[:30])
         else:
             stats.record_view(str(data.get("p") or "/")[:200], str(data.get("r") or "")[:300],
-                              str(data.get("s") or "")[:60], request.headers.get("User-Agent", ""))
-    except Exception as exc:
-        print(f"[Stats] {exc}", flush=True)
+                              str(data.get("s") or "")[:60], user_agent)
+
+    # Reply straight away; the count is written in the background.
+    _stats_in_background(_count, "hit")
     return _cors(app.make_response(("", 204)), origin)
 
 
@@ -2151,7 +2196,18 @@ def stats_page():
         days = max(1, min(int(request.args.get("days", 30)), 365))
     except ValueError:
         days = 30
-    return render_template("stats.html", data=_stats().summary(days))
+    result = {}
+
+    def _load():
+        result["data"] = _stats().summary(days)
+
+    _stats_in_background(_load, "summary")
+    deadline = time.time() + 20
+    while "data" not in result and time.time() < deadline:
+        time.sleep(0.2)
+    if "data" not in result:
+        return "The statistics are taking too long to load. Please try again in a minute.", 503
+    return render_template("stats.html", data=result["data"])
 
 
 @app.route("/submission/<int:submission_id>/screenshot/<name>")
