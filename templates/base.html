@@ -48,6 +48,10 @@
                 {{ nav('attention', 'Needs attention') }}
                 {{ nav('low', 'Low risk') }}
             </div>
+            <div class="nav-group">
+                <p class="nav-heading">Website</p>
+                <a class="nav-link" href="{{ url_for('stats_page') }}"{% if request.endpoint == 'stats_page' %} aria-current="page"{% endif %}><span>Visits and chat</span></a>
+            </div>
         </nav>
 
         <div class="sidebar-foot">
