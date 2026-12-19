@@ -1418,10 +1418,17 @@ def start_auto_review_catch_up():
     threading.Thread(target=auto_review.review_pending, daemon=True).start()
 
 
+_background_start_lock = threading.Lock()
+
+
 def start_background_threads():
-    start_auto_send_thread()
-    start_inbox_worker_thread()
-    start_auto_review_catch_up()
+    # Requests run on several threads (gunicorn.conf.py), so two first
+    # requests could arrive together: the lock makes sure each background
+    # worker starts only once.
+    with _background_start_lock:
+        start_auto_send_thread()
+        start_inbox_worker_thread()
+        start_auto_review_catch_up()
 
 
 def get_filter_counts():
@@ -1517,9 +1524,10 @@ if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not os.environ.get("FLASK_DE
 # Login and CSRF protection
 # ------------------------------------------------------------------
 
-PUBLIC_ENDPOINTS = {"login", "static", "intake", "enquiry", "health"}
+PUBLIC_ENDPOINTS = {"login", "static", "intake", "enquiry", "health", "api_chat", "api_hit"}
 # Posted from the public website, which cannot hold a dashboard session token.
-CSRF_EXEMPT_ENDPOINTS = {"intake", "enquiry"}
+# The two API endpoints take JSON (no cookies) and check the website's origin.
+CSRF_EXEMPT_ENDPOINTS = {"intake", "enquiry", "api_chat", "api_hit"}
 
 
 def get_csrf_token():
@@ -2021,6 +2029,102 @@ def upload_too_large(_error):
 @app.route("/health")
 def health():
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Website chat (Ask Serena) and privacy-friendly visit counting
+# ---------------------------------------------------------------------------
+_stats_ready = {"done": False}
+
+
+def _stats():
+    import site_stats
+    if not _stats_ready["done"]:
+        site_stats.init()
+        _stats_ready["done"] = True
+    return site_stats
+
+
+def _website_origin():
+    origin = (request.headers.get("Origin") or "").strip().lower().rstrip("/")
+    return origin if origin in WEBSITE_ORIGINS else ""
+
+
+def _cors(response, origin):
+    if origin:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        response.headers["Access-Control-Max-Age"] = "86400"
+    response.headers["Vary"] = "Origin"
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/api/chat", methods=["POST", "OPTIONS"])
+def api_chat():
+    import serena_chat
+    origin = _website_origin()
+    if request.method == "OPTIONS":
+        return _cors(app.make_response(("", 204)), origin)
+    if not origin:
+        return _cors(app.make_response(({"error": "Not allowed."}, 403)), "")
+    if not serena_chat.chat_enabled():
+        return _cors(app.make_response(({"reply": "Serena isn't available right now. You can still send a message to us for a free check at scamwatcher.com.au/check."}, 200)), origin)
+    payload = request.get_json(silent=True) or {}
+    messages = serena_chat.clean_messages(payload.get("messages"))
+    if not messages:
+        return _cors(app.make_response(({"error": "Please type a question."}, 400)), origin)
+    ok, why = serena_chat.allowed(_client_address())
+    if not ok:
+        return _cors(app.make_response(({"reply": why}, 429)), origin)
+    try:
+        reply = serena_chat.ask(messages)
+    except Exception as exc:
+        print(f"[Chat] {exc}", flush=True)
+        reply = ("Sorry, I couldn't answer just now. Please try again in a moment, or send the message to us "
+                 "for a free check at scamwatcher.com.au/check.")
+    try:
+        stats = _stats()
+        if len(messages) == 1:
+            stats.record_event("chat_open")
+        stats.record_event("chat_message")
+    except Exception as exc:
+        print(f"[Stats] {exc}", flush=True)
+    return _cors(app.make_response(({"reply": reply}, 200)), origin)
+
+
+@app.route("/api/hit", methods=["POST", "OPTIONS"])
+def api_hit():
+    origin = _website_origin()
+    if request.method == "OPTIONS":
+        return _cors(app.make_response(("", 204)), origin)
+    # Sent with navigator.sendBeacon as text, so no Origin check is possible
+    # in every browser; the data is only a page name and a source, and the
+    # page list is fixed, so a fake hit can't add anything but a count.
+    try:
+        data = json.loads(request.get_data(as_text=True)[:2000] or "{}")
+    except Exception:
+        data = {}
+    try:
+        stats = _stats()
+        if data.get("event"):
+            stats.record_event(str(data.get("event"))[:30])
+        else:
+            stats.record_view(str(data.get("p") or "/")[:200], str(data.get("r") or "")[:300],
+                              str(data.get("s") or "")[:60], request.headers.get("User-Agent", ""))
+    except Exception as exc:
+        print(f"[Stats] {exc}", flush=True)
+    return _cors(app.make_response(("", 204)), origin)
+
+
+@app.route("/stats")
+def stats_page():
+    try:
+        days = max(1, min(int(request.args.get("days", 30)), 365))
+    except ValueError:
+        days = 30
+    return render_template("stats.html", data=_stats().summary(days))
 
 
 @app.route("/submission/<int:submission_id>/screenshot/<name>")
