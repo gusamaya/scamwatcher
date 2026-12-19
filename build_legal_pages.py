@@ -39,7 +39,15 @@ PRIVACY = f"""
 <li>Our hosting provider keeps standard technical logs, such as your IP address, browser type and the pages requested.</li>
 <li>We use your IP address briefly to stop the same connection sending too many form submissions.</li>
 <li>Our website loads its fonts from Google Fonts, which receives your IP address when the page loads.</li>
-<li>We don't use analytics or advertising cookies.</li>
+<li>We count visits to our pages without cookies. We record only the page, the day and the kind of website you came from (for example Facebook or Google). We never record your IP address or anything that identifies you.</li>
+<li>We don't use advertising or tracking cookies.</li>
+</ul>
+<h3>When you use Ask Serena, our chat assistant</h3>
+<ul>
+<li>What you type is sent to an AI service, Anthropic's Claude, to write Serena's answer. Anthropic may keep it for a limited time under its own policies, and doesn't use it to train its models.</li>
+<li>We don't keep your conversation. It isn't saved by us and it disappears when you close or leave the page. We only count how many conversations and messages there are.</li>
+<li>We use your IP address briefly to stop too many messages from the same connection.</li>
+<li>Please don't type passwords, codes, card or account numbers, or other personal details into the chat.</li>
 </ul>
 
 <h2>2. How we use it</h2>
@@ -52,15 +60,16 @@ PRIVACY = f"""
 <p>We don't sell your information, and we don't use it for marketing or advertising.</p>
 
 <h2>3. How messages are checked, including AI</h2>
-<p>Emails you forward to us are checked by our own automatic checks, which look at who sent the message, what it asks for, where its links go and whether it matches a known scam. Most replies to forwarded emails are sent to you automatically.</p>
+<p>Emails you forward to us are checked by our own automatic checks, which look at who sent the message, what it asks for, where its links go and whether it matches a known scam. The email, including any pictures in it, and the results of those checks are then reviewed by an AI service, Anthropic's Claude, which drafts our assessment and advice. Most replies to forwarded emails are sent to you automatically.</p>
 <p>Screenshots sent through our website are read by an AI service, Anthropic's Claude. It reads the text in the image and drafts an assessment. If it reads the screenshot clearly, the reply is sent to you automatically. If it is unsure, for example because an image is hard to read, a member of our team checks the assessment before the reply is sent.</p>
+<p>Ask Serena, the chat assistant on our website, is also powered by Claude. It gives general advice about scams and staying safe online. It can't see your messages and can make mistakes, so for a proper check, send the message to us.</p>
 
 <h2>4. Who we share it with</h2>
 <p>We share your information only with the service providers that run ScamWatcher, and only so they can provide that service to us:</p>
 <ul>
 <li><strong>Render</strong>: hosts our website and review system.</li>
 <li><strong>Google</strong>: our email.</li>
-<li><strong>Anthropic</strong>: reads screenshots (AI service).</li>
+<li><strong>Anthropic</strong>: reviews emails and screenshots, and writes Ask Serena's chat answers (AI service).</li>
 </ul>
 <p>We may also disclose information if the law requires us to.</p>
 
@@ -113,7 +122,7 @@ TERMS = f"""
 <p>As far as the law allows, ScamWatcher is not liable for any loss or harm from relying on our assessments, from a scam we didn't identify, from an inaccurate assessment, or from anything you do as a result. This includes financial loss, loss of data, and harm to reputation or business. Nothing in these terms excludes rights you have under the Australian Consumer Law that can't be excluded.</p>
 
 <h2>7. Availability</h2>
-<p>We don't guarantee that the service will always be available or that we will reply within a set time. We may change, pause or stop the service at any time.</p>
+<p>We aim to reply on the same day you contact us. Occasionally a reply may take longer, for example if a message needs our team to look at it or the service is unavailable, and we can't guarantee the service will always be available. We may change, pause or stop the service at any time.</p>
 
 <h2>8. What you send us</h2>
 <p>By sending us a message or screenshot, you confirm that you are allowed to share it, even if it contains other people's information. You give us permission to process it to check it, as described in our privacy policy. You still own what you send; we don't claim ownership of it.</p>
@@ -197,7 +206,7 @@ def build(name, title, description, body):
     page = (
         head + "</head>\n" + top + "\n\n"
         f'<main id="main" class="legal">\n  <div class="wrap">\n    <a class="back" href="index.html">← Back to ScamWatcher</a>\n'
-        + body + "\n  </div>\n</main>\n\n" + footer + "\n" + MENU_JS + "\n</body>\n</html>\n"
+        + body + "\n  </div>\n</main>\n\n" + footer + "\n" + MENU_JS + "\n<script src=\"/serena.js\" defer></script>\n</body>\n</html>\n"
     )
     (SITE / name).write_text(page, encoding="utf-8")
     print(f"Wrote site/{name}")
