@@ -5,6 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Submissions{% endblock %} · ScamWatcher</title>
     <link rel="icon" href="{{ url_for('static', filename='logo.png') }}">
+    <link rel="manifest" href="{{ url_for('app_manifest') }}">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='icon-180.png') }}">
+    <meta name="theme-color" content="#0b1f3a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="ScamWatcher">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -51,6 +57,7 @@
             <div class="nav-group">
                 <p class="nav-heading">Website</p>
                 <a class="nav-link" href="{{ url_for('stats_page') }}"{% if request.endpoint == 'stats_page' %} aria-current="page"{% endif %}><span>Report</span></a>
+                <a class="nav-link" href="{{ url_for('alerts_page') }}"{% if request.endpoint == 'alerts_page' %} aria-current="page"{% endif %}><span>Phone alerts</span></a>
             </div>
         </nav>
 
@@ -107,6 +114,12 @@
             }
         });
     })();
+</script>
+<script>
+    // The service worker shows phone alerts (see Phone alerts page).
+    if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () {});
+    }
 </script>
 {% block scripts %}{% endblock %}
 </body>

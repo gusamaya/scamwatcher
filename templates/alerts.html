@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}Phone alerts{% endblock %}
+
+{% block content %}
+<style>
+    .al-pad{padding:20px 22px; max-width:640px;}
+    .al-pad h2{margin:0 0 6px; font-size:16px;}
+    .al-pad p, .al-pad li{font-size:14px; line-height:1.5;}
+    .al-pad ol{margin:6px 0 0; padding-left:20px;}
+    .al-status{font-weight:600; margin:12px 0;}
+    .al-actions{display:flex; flex-wrap:wrap; gap:10px; margin-top:8px;}
+    .al-note{color:#6B7280; font-size:13px;}
+</style>
+
+<div class="page-head">
+    <div>
+        <h1 class="page-title">Phone alerts</h1>
+        <p class="page-lede">Get a notification on your phone as soon as a submission needs you: a reply waiting for your approval, or one that couldn't be reviewed automatically. Alerts show only the submission number, never the message or who sent it.</p>
+    </div>
+</div>
+
+<section class="panel al-pad">
+    {% if not configured %}
+        <h2>Not set up on the server yet</h2>
+        <p>Alerts need two settings in Render: VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY.</p>
+    {% else %}
+        <h2>This device</h2>
+        <p class="al-status" id="al-status">Checking…</p>
+        <div class="al-actions">
+            <button type="button" class="btn" id="al-on" hidden>Turn on alerts</button>
+            <button type="button" class="btn btn-quiet" id="al-test" hidden>Send a test alert</button>
+            <button type="button" class="btn btn-quiet" id="al-off" hidden>Turn off alerts on this device</button>
+        </div>
+        <p class="al-note">Devices with alerts on: {{ devices }}</p>
+    {% endif %}
+</section>
+
+<section class="panel al-pad" style="margin-top:16px;">
+    <h2>Set up on your phone</h2>
+    <p><strong>iPhone or iPad</strong> (iOS 16.4 or later)</p>
+    <ol>
+        <li>Open this dashboard in <strong>Safari</strong>.</li>
+        <li>Tap the Share button, then <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</li>
+        <li>Open ScamWatcher from the new icon on your home screen and sign in.</li>
+        <li>Go to <strong>Phone alerts</strong>, tap <strong>Turn on alerts</strong>, then <strong>Allow</strong>.</li>
+    </ol>
+    <p style="margin-top:12px;"><strong>Android</strong></p>
+    <ol>
+        <li>Open this dashboard in <strong>Chrome</strong> and sign in.</li>
+        <li>Optional: tap the ⋮ menu, then <strong>Add to Home screen</strong> (or <strong>Install app</strong>).</li>
+        <li>Go to <strong>Phone alerts</strong>, tap <strong>Turn on alerts</strong>, then <strong>Allow</strong>.</li>
+    </ol>
+    <p class="al-note" style="margin-top:12px;">Tapping an alert opens that submission. The dashboard still asks you to sign in as usual.</p>
+</section>
+{% endblock %}
+
+{% block scripts %}
+{% if configured %}
+<script>
+(function () {
+    var KEY = {{ public_key | tojson }};
+    var CSRF = {{ csrf_token() | tojson }};
+    var statusEl = document.getElementById("al-status");
+    var onBtn = document.getElementById("al-on");
+    var offBtn = document.getElementById("al-off");
+    var testBtn = document.getElementById("al-test");
+
+    function say(text) { statusEl.textContent = text; }
+    function show(on) { onBtn.hidden = on; offBtn.hidden = !on; testBtn.hidden = !on; }
+
+    function keyBytes(base64url) {
+        var pad = "=".repeat((4 - base64url.length % 4) % 4);
+        var raw = atob((base64url + pad).replace(/-/g, "+").replace(/_/g, "/"));
+        var out = new Uint8Array(raw.length);
+        for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+        return out;
+    }
+
+    function post(path, fields) {
+        var body = new URLSearchParams(fields);
+        body.set("csrf_token", CSRF);
+        return fetch(path, { method: "POST", body: body, credentials: "same-origin" })
+            .then(function (r) { return r.json().catch(function () { return { ok: false, message: "Something went wrong." }; }); });
+    }
+
+    var standalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone;
+    var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+        say(isIOS && !standalone
+            ? "On iPhone, add this dashboard to your Home Screen first (see below), then open it from the icon."
+            : "This browser can't receive alerts. Use Safari on iPhone (from the Home Screen icon) or Chrome on Android.");
+        return;
+    }
+    if (Notification.permission === "denied") {
+        say("Notifications are blocked for this site. Allow them in your phone's settings, then come back.");
+        return;
+    }
+
+    navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(function () {
+        return navigator.serviceWorker.ready;
+    }).then(function (reg) {
+        return reg.pushManager.getSubscription().then(function (sub) {
+            if (sub) { say("Alerts are on for this device."); show(true); }
+            else { say("Alerts are off for this device."); show(false); }
+
+            onBtn.onclick = function () {
+                onBtn.disabled = true;
+                say("Asking your phone for permission…");
+                Notification.requestPermission().then(function (perm) {
+                    if (perm !== "granted") throw new Error("Permission wasn't given, so alerts stay off.");
+                    return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(KEY) });
+                }).then(function (newSub) {
+                    return post("/alerts/subscribe", { subscription: JSON.stringify(newSub), label: navigator.userAgent.slice(0, 80) });
+                }).then(function (res) {
+                    say(res.message || (res.ok ? "Alerts are on." : "Couldn't turn alerts on."));
+                    show(!!res.ok);
+                }).catch(function (err) {
+                    say(err && err.message ? err.message : "Couldn't turn alerts on.");
+                }).then(function () { onBtn.disabled = false; });
+            };
+
+            offBtn.onclick = function () {
+                reg.pushManager.getSubscription().then(function (s) {
+                    if (!s) return { ok: true, message: "Alerts are off for this device." };
+                    var endpoint = s.endpoint;
+                    return s.unsubscribe().then(function () { return post("/alerts/unsubscribe", { endpoint: endpoint }); });
+                }).then(function (res) { say(res.message); show(false); });
+            };
+
+            testBtn.onclick = function () {
+                testBtn.disabled = true;
+                post("/alerts/test", {}).then(function (res) { say(res.message); testBtn.disabled = false; });
+            };
+        });
+    }).catch(function () {
+        say("Couldn't start alerts in this browser. Try reloading the page.");
+    });
+})();
+</script>
+{% endif %}
+{% endblock %}
